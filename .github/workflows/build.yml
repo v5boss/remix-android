@@ -1,7 +1,12 @@
 name: Build RemiX APK
 on:
   push:
+    paths:
+      - '.github/workflows/build.yml'
   workflow_dispatch:
+concurrency:
+  group: remix-apk
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
