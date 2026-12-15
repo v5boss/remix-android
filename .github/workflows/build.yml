@@ -1,0 +1,465 @@
+name: Build RemiX APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Tao ma nguon + lay RemiX
+        run: |
+          set -e
+          mkdir -p app/src/main/java/com/v5boss/remix app/src/main/res/drawable app/src/main/res/drawable-nodpi app/src/main/assets
+          cat > settings.gradle <<'EOF_S'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'RemiX'
+          include ':app'
+          EOF_S
+          cat > build.gradle <<'EOF_B'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF_B
+          cat > gradle.properties <<'EOF_P'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          EOF_P
+          cat > app/build.gradle <<'EOF_A'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.v5boss.remix'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.v5boss.remix'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+                  versionName '1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+              }
+              signingConfigs {
+                  rel { storeFile file('../remix.jks'); storePassword 'remix123'; keyAlias 'remix'; keyPassword 'remix123' }
+              }
+              buildTypes { release { minifyEnabled false; signingConfig signingConfigs.rel } }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          EOF_A
+          cat > app/src/main/AndroidManifest.xml <<'EOF_M'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <application
+                  android:label="RemiX"
+                  android:icon="@drawable/ic_launcher"
+                  android:roundIcon="@drawable/ic_launcher"
+                  android:allowBackup="true"
+                  android:hardwareAccelerated="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".PlayerService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaPlayback" />
+              </application>
+          </manifest>
+          EOF_M
+          cat > app/src/main/res/drawable/ic_stat.xml <<'EOF_I'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFFFF" android:pathData="M12,3C7,3 3,7 3,12v7c0,1.1 0.9,2 2,2h3v-8H5v-1c0,-3.9 3.1,-7 7,-7s7,3.1 7,7v1h-3v8h3c1.1,0 2,-0.9 2,-2v-7C21,7 17,3 12,3z"/>
+          </vector>
+          EOF_I
+          cat > app/src/main/java/com/v5boss/remix/MainActivity.java <<'EOF_J1'
+          package com.v5boss.remix;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.database.Cursor;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.DocumentsContract;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.webkit.WebViewAssetLoader;
+          import java.io.OutputStream;
+          import java.util.ArrayList;
+          import java.util.HashMap;
+
+          /* RemiX cho Android: WebView chạy RemiX (đóng gói sẵn trong app) + cầu nối RxAndroid
+             - chọn thư mục (giữ quyền lâu dài), xoá / mở tệp thật
+             - lưu video vào thư viện (Movies/RemiX)
+             - phát ngầm: dịch vụ PlayerService + thông báo + nút trên màn hình khoá */
+          public class MainActivity extends Activity {
+              static MainActivity inst;
+              static final int REQ_DIR = 1, REQ_IMG = 2;
+              WebView web;
+              ValueCallback<Uri[]> fileCb;
+              String lastDir = "";
+              SharedPreferences prefs;
+              final HashMap<Integer, Object[]> saves = new HashMap<>();
+              int saveSeq = 0;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  inst = this;
+                  prefs = getSharedPreferences("rx", MODE_PRIVATE);
+                  getWindow().setStatusBarColor(Color.rgb(17, 16, 19));
+                  getWindow().setNavigationBarColor(Color.rgb(17, 16, 19));
+                  if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
+
+                  final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                          .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
+                  web = new WebView(this);
+                  web.setBackgroundColor(Color.rgb(17, 16, 19));
+                  setContentView(web);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setAllowFileAccess(false);
+                  s.setAllowContentAccess(true);
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          return loader.shouldInterceptRequest(r.getUrl());
+                      }
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          if ("appassets.androidplatform.net".equals(u.getHost())) return false;
+                          try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { }
+                          return true;
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (fileCb != null) fileCb.onReceiveValue(null);
+                          fileCb = cb;
+                          boolean img = false;
+                          for (String a : p.getAcceptTypes()) if (a != null && a.startsWith("image")) img = true;
+                          try {
+                              if (img) {
+                                  Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                                  i.setType("image/*");
+                                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                                  startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMG);
+                              } else {
+                                  startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_DIR);
+                              }
+                          } catch (Exception e) { fileCb = null; cb.onReceiveValue(null); }
+                          return true;
+                      }
+                  });
+                  web.addJavascriptInterface(new Bridge(), "RxAndroid");
+                  if (b != null) web.restoreState(b); else web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
+
+              // Thư mục: lấy các tệp nằm ngay trong thư mục (không lấy thư mục con) → trả về cho RemiX như khi chọn tệp
+              @Override
+              protected void onActivityResult(int req, int res, Intent data) {
+                  super.onActivityResult(req, res, data);
+                  if (fileCb == null) return;
+                  Uri[] out = null;
+                  try {
+                      if (res == RESULT_OK && data != null) {
+                          if (req == REQ_IMG) {
+                              ClipData c = data.getClipData();
+                              if (c != null) { out = new Uri[c.getItemCount()]; for (int i = 0; i < out.length; i++) out[i] = c.getItemAt(i).getUri(); }
+                              else if (data.getData() != null) out = new Uri[]{data.getData()};
+                          } else if (req == REQ_DIR && data.getData() != null) {
+                              Uri tree = data.getData();
+                              getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                              String name = nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)));
+                              if (name == null || name.isEmpty()) name = "Thư mục";
+                              lastDir = name;
+                              prefs.edit().putString("dir:" + name, tree.toString()).apply();
+                              ArrayList<Uri> l = new ArrayList<>();
+                              for (String[] ch : children(tree)) if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(ch[2])) l.add(DocumentsContract.buildDocumentUriUsingTree(tree, ch[0]));
+                              out = l.toArray(new Uri[0]);
+                          }
+                      }
+                  } catch (Exception e) { out = null; }
+                  fileCb.onReceiveValue(out);
+                  fileCb = null;
+              }
+
+              String nameOf(Uri u) {
+                  try (Cursor c = getContentResolver().query(u, new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+                      if (c != null && c.moveToFirst()) return c.getString(0);
+                  } catch (Exception e) { }
+                  return null;
+              }
+
+              // [docId, tên, mime] của các mục ngay trong thư mục
+              ArrayList<String[]> children(Uri tree) {
+                  ArrayList<String[]> l = new ArrayList<>();
+                  Uri q = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                  try (Cursor c = getContentResolver().query(q, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                          DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+                      while (c != null && c.moveToNext()) l.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
+                  } catch (Exception e) { }
+                  return l;
+              }
+
+              // "Remix/bai.mp3" → Uri của tệp trong thư mục đã cấp quyền
+              Uri findFile(String path) {
+                  int k = path.indexOf('/');
+                  if (k < 0) return null;
+                  String dir = path.substring(0, k), name = path.substring(k + 1);
+                  String t = prefs.getString("dir:" + dir, null);
+                  if (t == null) return null;
+                  Uri tree = Uri.parse(t);
+                  for (String[] ch : children(tree)) if (name.equals(ch[1])) return DocumentsContract.buildDocumentUriUsingTree(tree, ch[0]);
+                  return null;
+              }
+
+              void cmd(final String c) {
+                  runOnUiThread(() -> { if (web != null) web.evaluateJavascript("window.__rxCmd && window.__rxCmd('" + c + "')", null); });
+              }
+
+              // Nút Back: thu nhỏ app (nhạc vẫn chạy), không đóng
+              @Override
+              public void onBackPressed() { moveTaskToBack(true); }
+
+              @Override
+              protected void onDestroy() {
+                  stopService(new Intent(this, PlayerService.class));
+                  if (inst == this) inst = null;
+                  super.onDestroy();
+              }
+
+              class Bridge {
+                  @JavascriptInterface public String lastDir() { return lastDir; }
+
+                  @JavascriptInterface public boolean deleteFile(String path) {
+                      try { Uri u = findFile(path); return u != null && DocumentsContract.deleteDocument(getContentResolver(), u); }
+                      catch (Exception e) { return false; }
+                  }
+
+                  @JavascriptInterface public boolean openFile(String path) {
+                      try {
+                          final Uri u = findFile(path);
+                          if (u == null) return false;
+                          final String type = getContentResolver().getType(u);
+                          runOnUiThread(() -> {
+                              try {
+                                  Intent i = new Intent(Intent.ACTION_VIEW);
+                                  i.setDataAndType(u, type != null ? type : "*/*");
+                                  i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                  startActivity(Intent.createChooser(i, "Mở bằng"));
+                              } catch (Exception e) { }
+                          });
+                          return true;
+                      } catch (Exception e) { return false; }
+                  }
+
+                  // Lưu video: saveBegin → saveChunk (base64) … → saveEnd
+                  @JavascriptInterface public int saveBegin(String name) {
+                      try {
+                          ContentResolver cr = getContentResolver();
+                          ContentValues v = new ContentValues();
+                          v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                          v.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
+                          v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/RemiX");
+                          v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                          Uri u = cr.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+                          if (u == null) return -1;
+                          OutputStream os = cr.openOutputStream(u);
+                          int id = ++saveSeq;
+                          saves.put(id, new Object[]{u, os});
+                          return id;
+                      } catch (Exception e) { return -1; }
+                  }
+
+                  @JavascriptInterface public boolean saveChunk(int id, String b64) {
+                      try { Object[] o = saves.get(id); ((OutputStream) o[1]).write(Base64.decode(b64, Base64.DEFAULT)); return true; }
+                      catch (Exception e) { return false; }
+                  }
+
+                  @JavascriptInterface public boolean saveEnd(int id) {
+                      try {
+                          Object[] o = saves.remove(id);
+                          ((OutputStream) o[1]).close();
+                          ContentValues v = new ContentValues();
+                          v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                          getContentResolver().update((Uri) o[0], v, null, null);
+                          return true;
+                      } catch (Exception e) { return false; }
+                  }
+
+                  // Trạng thái phát → thông báo + màn hình khoá
+                  @JavascriptInterface public void state(String title, boolean playing) {
+                      Intent i = new Intent(MainActivity.this, PlayerService.class);
+                      i.setAction(PlayerService.ACT_STATE);
+                      i.putExtra("title", title);
+                      i.putExtra("playing", playing);
+                      try {
+                          startForegroundService(i);
+                      } catch (Exception e) { }
+                  }
+              }
+          }
+          EOF_J1
+          cat > app/src/main/java/com/v5boss/remix/PlayerService.java <<'EOF_J2'
+          package com.v5boss.remix;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.graphics.drawable.Icon;
+          import android.media.MediaMetadata;
+          import android.media.session.MediaSession;
+          import android.media.session.PlaybackState;
+          import android.os.Build;
+          import android.os.IBinder;
+
+          /* Giữ app chạy khi tắt màn hình + thông báo có nút ⏮ ⏯ ⏭ + điều khiển trên màn hình khoá / tai nghe */
+          public class PlayerService extends Service {
+              static final String ACT_STATE = "state", CH = "rx_play";
+              MediaSession ms;
+              String title = "RemiX";
+              boolean playing = false;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  NotificationManager nm = getSystemService(NotificationManager.class);
+                  nm.createNotificationChannel(new NotificationChannel(CH, "Đang phát", NotificationManager.IMPORTANCE_LOW));
+                  ms = new MediaSession(this, "RemiX");
+                  ms.setCallback(new MediaSession.Callback() {
+                      @Override public void onPlay() { send("toggle"); }
+                      @Override public void onPause() { send("toggle"); }
+                      @Override public void onSkipToNext() { send("next"); }
+                      @Override public void onSkipToPrevious() { send("prev"); }
+                  });
+                  ms.setActive(true);
+              }
+
+              void send(String c) { if (MainActivity.inst != null) MainActivity.inst.cmd(c); }
+
+              @Override
+              public int onStartCommand(Intent i, int flags, int id) {
+                  String a = i != null ? i.getAction() : null;
+                  if (ACT_STATE.equals(a)) {
+                      title = i.getStringExtra("title");
+                      if (title == null) title = "RemiX";
+                      playing = i.getBooleanExtra("playing", false);
+                  } else if ("toggle".equals(a) || "next".equals(a) || "prev".equals(a)) {
+                      send(a);
+                  }
+                  update();
+                  return START_NOT_STICKY;
+              }
+
+              PendingIntent act(String a, int code) {
+                  Intent i = new Intent(this, PlayerService.class);
+                  i.setAction(a);
+                  return PendingIntent.getService(this, code, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+              }
+
+              void update() {
+                  ms.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                          .putString(MediaMetadata.METADATA_KEY_ARTIST, "RemiX").build());
+                  ms.setPlaybackState(new PlaybackState.Builder()
+                          .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                                  | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                          .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                          .build());
+                  Intent open = new Intent(this, MainActivity.class);
+                  open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                  Notification n = new Notification.Builder(this, CH)
+                          .setSmallIcon(R.drawable.ic_stat)
+                          .setContentTitle(title)
+                          .setContentText("RemiX")
+                          .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
+                          .setOngoing(playing)
+                          .setVisibility(Notification.VISIBILITY_PUBLIC)
+                          .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_previous), "Trước", act("prev", 1)).build())
+                          .addAction(new Notification.Action.Builder(Icon.createWithResource(this, playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play), playing ? "Dừng" : "Phát", act("toggle", 2)).build())
+                          .addAction(new Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_media_next), "Sau", act("next", 3)).build())
+                          .setStyle(new Notification.MediaStyle().setMediaSession(ms.getSessionToken()).setShowActionsInCompactView(0, 1, 2))
+                          .build();
+                  // Luôn là dịch vụ nền trước khi app còn mở (đang dừng vẫn giữ, để nút Phát trên thông báo luôn dùng được)
+                  if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                  else startForeground(1, n);
+              }
+
+              @Override
+              public void onDestroy() {
+                  ms.release();
+                  getSystemService(NotificationManager.class).cancel(1);
+                  super.onDestroy();
+              }
+
+              @Override public IBinder onBind(Intent i) { return null; }
+          }
+          EOF_J2
+          curl -fsSL "https://remix-boss.pages.dev/?v=$GITHUB_RUN_ID" -o app/src/main/assets/index.html
+          curl -fsSL "https://remix-boss.pages.dev/apple-touch-icon.png?v=2" -o app/src/main/res/drawable-nodpi/ic_launcher.png
+          grep -q "window.RxAndroid" app/src/main/assets/index.html
+      - name: Khoa ky (tao 1 lan, luu vao kho)
+        run: |
+          if [ ! -f remix.jks ]; then
+            keytool -genkeypair -keystore remix.jks -alias remix -keyalg RSA -keysize 2048 -validity 10000 -storepass remix123 -keypass remix123 -dname "CN=RemiX"
+            git config user.name remix-bot
+            git config user.email remix-bot@users.noreply.github.com
+            git add remix.jks
+            git commit -m "Khoa ky app"
+            git push
+          fi
+      - name: Build APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Phat hanh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk RemiX.apk
+          gh release delete apk -y --cleanup-tag || true
+          gh release create apk RemiX.apk -t "RemiX Android" -n "Ban build so ${{ github.run_number }}" --latest
