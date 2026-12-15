@@ -116,6 +116,7 @@ jobs:
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
+          import android.view.View;
           import androidx.webkit.WebViewAssetLoader;
           import android.os.ParcelFileDescriptor;
           import java.io.ByteArrayInputStream;
@@ -156,7 +157,12 @@ jobs:
 
                   final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
                           .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
-                  web = new WebView(this);
+                  // Luôn báo WebView là "đang hiện": bấm Home / tắt màn hình nhạc vẫn chạy.
+                  // Việc app bị ẩn được báo riêng cho RemiX qua window.__rxBg (để vẫn nhường tiếng cho app khác)
+                  web = new WebView(this) {
+                      @Override protected void onWindowVisibilityChanged(int v) { super.onWindowVisibilityChanged(View.VISIBLE); }
+                      @Override public void onVisibilityAggregated(boolean v) { super.onVisibilityAggregated(true); }
+                  };
                   web.setBackgroundColor(Color.rgb(17, 16, 19));
                   setContentView(web);
                   WebSettings s = web.getSettings();
@@ -384,6 +390,13 @@ jobs:
                   runOnUiThread(() -> { if (web != null) web.evaluateJavascript("window.__rxCmd && window.__rxCmd('" + c + "')", null); });
               }
 
+              // App hiện / ẩn → báo cho RemiX (thay cho document.hidden)
+              void bg(boolean hid) {
+                  if (web != null) web.evaluateJavascript("window.__rxBg=" + hid + ";document.dispatchEvent(new Event('visibilitychange'))", null);
+              }
+              @Override protected void onStart() { super.onStart(); bg(false); }
+              @Override protected void onStop() { bg(true); super.onStop(); }
+
               // Nút Back: thu nhỏ app (nhạc vẫn chạy), không đóng
               @Override
               public void onBackPressed() { moveTaskToBack(true); }
@@ -507,6 +520,7 @@ jobs:
           import android.media.session.PlaybackState;
           import android.os.Build;
           import android.os.IBinder;
+          import android.os.PowerManager;
 
           /* Giữ app chạy khi tắt màn hình + thông báo có nút ⏮ ⏯ ⏭ + điều khiển trên màn hình khoá / tai nghe */
           public class PlayerService extends Service {
@@ -514,6 +528,7 @@ jobs:
               MediaSession ms;
               String title = "RemiX";
               boolean playing = false;
+              PowerManager.WakeLock wl;   // giữ máy không ngủ khi đang phát (tắt màn hình vẫn chạy)
 
               @Override
               public void onCreate() {
@@ -528,6 +543,8 @@ jobs:
                       @Override public void onSkipToPrevious() { send("prev"); }
                   });
                   ms.setActive(true);
+                  wl = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RemiX:play");
+                  wl.setReferenceCounted(false);
               }
 
               void send(String c) { if (MainActivity.inst != null) MainActivity.inst.cmd(c); }
@@ -539,6 +556,7 @@ jobs:
                       title = i.getStringExtra("title");
                       if (title == null) title = "RemiX";
                       playing = i.getBooleanExtra("playing", false);
+                      try { if (playing) wl.acquire(6 * 60 * 60 * 1000L); else if (wl.isHeld()) wl.release(); } catch (Exception e) { }
                   } else if ("toggle".equals(a) || "next".equals(a) || "prev".equals(a)) {
                       send(a);
                   }
@@ -581,6 +599,7 @@ jobs:
 
               @Override
               public void onDestroy() {
+                  try { if (wl.isHeld()) wl.release(); } catch (Exception e) { }
                   ms.release();
                   getSystemService(NotificationManager.class).cancel(1);
                   super.onDestroy();
@@ -591,7 +610,7 @@ jobs:
           EOF_J2
           curl -fsSL "https://remix-boss.pages.dev/?v=$GITHUB_RUN_ID" -o app/src/main/assets/index.html
           curl -fsSL "https://remix-boss.pages.dev/apple-touch-icon.png?v=2" -o app/src/main/res/drawable-nodpi/ic_launcher.png
-          grep -q "window.__rxDir" app/src/main/assets/index.html
+          grep -q "window.__rxBg" app/src/main/assets/index.html
       - name: Khoa ky (tao 1 lan, luu vao kho)
         run: |
           if [ ! -f remix.jks ]; then
