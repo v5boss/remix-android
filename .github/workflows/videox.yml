@@ -1,0 +1,75 @@
+name: Build VideoX APK
+on:
+  push:
+    paths:
+      - '.github/workflows/videox.yml'
+      - 'videox/**'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Tao du an VideoX
+        run: |
+          set -e
+          mkdir -p vx/app/src/main/java/com/v5boss/videox vx/app/src/main/res/drawable vx/app/src/main/res/drawable-nodpi vx/app/src/main/assets
+          cd vx
+          cat > settings.gradle <<'EOF_S'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'VideoX'
+          include ':app'
+          EOF_S
+          cat > build.gradle <<'EOF_B'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF_B
+          cat > gradle.properties <<'EOF_P'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          EOF_P
+          cat > app/build.gradle <<'EOF_A'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.v5boss.videox'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.v5boss.videox'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+                  versionName '1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+              }
+              signingConfigs {
+                  rel { storeFile file('../../remix.jks'); storePassword 'remix123'; keyAlias 'remix'; keyPassword 'remix123' }
+              }
+              buildTypes { release { minifyEnabled false; signingConfig signingConfigs.rel } }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          EOF_A
+          cp ../videox/MainActivity.java ../videox/PlayerService.java app/src/main/java/com/v5boss/videox/
+          cp ../videox/AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp ../videox/ic_stat.xml app/src/main/res/drawable/ic_stat.xml
+          cp ../videox/icon.png app/src/main/res/drawable-nodpi/ic_launcher.png
+          cp ../videox/index.html app/src/main/assets/index.html
+          grep -q "__vxBack" app/src/main/assets/index.html
+      - name: Build APK
+        working-directory: vx
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Phat hanh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp vx/app/build/outputs/apk/release/app-release.apk VideoX.apk
+          gh release delete videox -y --cleanup-tag || true
+          gh release create videox VideoX.apk -t "VideoX Android" -n "Ban build so ${{ github.run_number }}" --latest=false
