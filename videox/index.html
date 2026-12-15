@@ -1,0 +1,1233 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0e1210">
+<title>VideoX</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: gọn, chạm là phát
+   IDEA: bàn DJ — mỗi thư mục là một ngăn đĩa (tab) ở chân màn hình
+   PICTURE: danh sách bài; bài đang phát luôn nằm hàng trên cùng
+   COLOUR and TYPE: nền than xanh #0e1210, chữ kem, xanh lá #22c55e + viền neon #2ee66b; Archivo
+   LAYOUT: điều khiển dính trên, danh sách giữa, thanh tab thư mục dính dưới */
+:root{color-scheme:dark;--bg:#0e1210;--panel:#171d19;--line:#253029;--ink:#f3ede4;--mute:#9a948c;--acc:#22c55e;--neon:#2ee66b;--top:150px;--bot:64px}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html{scroll-padding-top:var(--top)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.top{position:fixed;left:0;right:0;z-index:5;background:#111613f2;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.top{top:0;border-bottom:1px solid var(--neon);box-shadow:0 1px 6px #2ee66bcc,0 2px 14px #2ee66b55;padding:calc(8px + env(safe-area-inset-top)) 0 0}
+.top>.in{padding:0 max(4vw,12px)}
+.in{max-width:820px;margin:0 auto}
+.head{display:flex;align-items:center;gap:10px}
+h1{font-size:22px;line-height:1;margin:0;font-weight:900;letter-spacing:-.02em;white-space:nowrap}
+h1 span{font-size:11px;font-weight:500;color:var(--mute);letter-spacing:0}
+.mq{min-width:0;flex:1;width:auto;height:28px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:var(--panel);overflow:hidden;padding:0 8px;text-align:left;white-space:nowrap;color:var(--mute);font-size:13px;font-weight:700;-webkit-mask-image:linear-gradient(90deg,transparent,#000 10px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,transparent,#000 10px,#000 calc(100% - 14px),transparent)}
+.mq.live{color:var(--acc);border-color:#22c55e66}
+.mq span{display:inline-block}
+.mq span.run{animation:mq var(--d,12s) linear infinite}
+.mq span.breath{display:block;text-align:center;animation:breath 2.4s ease-in-out infinite}
+body:not(.playing) .mq span.run,body:not(.playing) .mq span.breath{animation-play-state:paused}
+@keyframes breath{0%,100%{opacity:.45;transform:scale(.94)}50%{opacity:1;transform:scale(1.04);text-shadow:0 0 8px #2ee66b99}}
+@keyframes mq{to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.mq span.run,.mq span.breath{animation:none}.mq span{overflow:hidden;text-overflow:ellipsis;max-width:100%}}
+.btns{display:flex;gap:6px}
+.add{display:inline-flex;align-items:center;gap:6px;background:var(--acc);border:0;border-radius:999px;padding:0 14px;height:36px;font-weight:700;font-size:15px;color:#fff;white-space:nowrap}
+.add svg{width:16px;height:16px;fill:currentColor}
+.add.ic{width:44px;height:36px;padding:0;justify-content:center}.add.ic svg{width:20px;height:20px}
+.add.alt{background:none;border:1px solid var(--acc);color:var(--ink)}
+.seek{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums;margin-top:6px}
+.seek>span{display:none}
+.seek b{flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink);font-size:12px}
+input[type=range]{flex:1;accent-color:var(--acc);height:24px;margin:0}
+.head .ctl{display:flex;align-items:center;gap:4px;margin-right:14px}
+.head .ctl .add{width:44px;height:36px;border-radius:999px;background:var(--acc);color:#fff}
+.head .ctl .add svg{width:20px;height:20px}
+.ctl button{background:none;border:0;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--ink);position:relative}
+.ctl button svg{width:22px;height:22px;fill:currentColor}
+.ctl .pp{background:var(--ink);color:var(--bg)}
+.ctl .pp svg{width:24px;height:24px}
+.ctl .tog{color:var(--mute)}
+.ctl .tog.act{color:var(--acc)}
+.ctl .tog i{position:absolute;font-style:normal;font-size:9px;font-weight:900;right:8px;top:8px}
+main{padding-top:calc(var(--top) + 4px);padding-bottom:env(safe-area-inset-bottom)}   /* +4px: hàng đầu không bị che sát */
+.bar2{max-width:820px;margin:0 auto;padding:10px max(4vw,12px) 6px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;color:var(--mute);font-size:13px}
+.bar2 strong{color:var(--ink);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list{list-style:none;margin:0 auto;padding:0 max(4vw,12px);max-width:820px}
+.list li{position:relative;display:flex;align-items:center;gap:6px;min-height:52px;padding:6px;border-bottom:1px solid var(--line);cursor:pointer}
+.list li:active{background:var(--panel)}
+.list .tw{position:relative;flex:1;min-width:0;display:grid;grid-template-columns:31px minmax(0,1fr);column-gap:6px;align-items:baseline;align-content:center}
+.list .n{grid-column:1;grid-row:1;text-align:left;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.list .t{grid-column:2;grid-row:1}
+/* Sóng nhạc ghim cố định trong hàng (absolute): không đẩy tên bài, không nhích khi có lời */
+.list .pi{position:absolute;left:6px;top:35px;display:none;height:12px;color:var(--acc)}
+.list li.on .pi{display:flex;align-items:flex-end;gap:2px}
+/* Thời gian nhỏ trên số thứ tự (đối xứng sóng nhạc), nằm đè, không làm hàng cao thêm */
+.list .tm{position:absolute;left:6px;top:1px;display:none;font-size:8px;line-height:9px;font-weight:700;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+.list li.on .tm{display:block}
+/* Số thứ tự đứng yên khi vuốt ngang (chỉ dùng khi nằm ngang) */
+.list .ns{display:none}
+.list .pi i{width:3px;height:40%;background:currentColor;border-radius:1px;animation:eq .9s ease-in-out infinite}
+.list .pi i:nth-child(2){animation-delay:-.3s}.list .pi i:nth-child(3){animation-delay:-.6s}
+body:not(.playing) .list .pi i{animation:none;height:100%;width:4px}
+body:not(.playing) .list .pi i:nth-child(2){visibility:hidden;width:2px}
+@media(prefers-reduced-motion:reduce){.list .pi i{animation:none;height:70%}}
+.list .tw .nt,.list .tw input{grid-column:2;grid-row:2}
+.list .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .nt{font-size:10px;line-height:1.4;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .nt:empty{display:none}
+.list .nt.run{text-overflow:clip;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 14px),transparent)}
+.list .nt.run>span{display:inline-block;animation:mq var(--d,10s) linear infinite}
+body:not(.playing) .list .nt.run>span{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.list .nt.run>span{animation:none}}
+/* iPhone tự phóng to khi ô nhập dưới 16px: dùng chữ 16px rồi thu nhỏ còn 62,5% (= 10px) */
+.list .tw input{width:160%;height:35.2px;margin:3.2px -60% -13.2px 0;transform:scale(.625);transform-origin:0 0;border:1.6px solid var(--acc);outline:none;box-shadow:none;border-radius:9.6px;background:#080b09;color:var(--ink);padding:0 9.6px;font-size:16px}
+.list .ed{flex:none;width:40px;height:40px;border:0;background:none;padding:0;display:grid;place-items:center;color:var(--mute);margin-right:-6px}
+.list .ed svg{width:19px;height:19px;fill:currentColor}
+.list .ed.on{color:var(--ink)}
+.list .ed.ok{color:var(--acc)}.list .ed.ok svg{width:22px;height:22px}
+.list .k{flex:none;font:inherit;font-size:12px;color:var(--mute);background:none;border:1px solid var(--line);border-radius:6px;padding:0 6px;height:22px;line-height:20px;position:relative}
+.list .k::after{content:"";position:absolute;inset:-11px -4px}
+.list .k:active{border-color:var(--acc);color:var(--acc)}
+.list li.on{background:var(--panel);box-shadow:inset 3px 0 0 var(--acc)}
+.list li.on .t,.list li.on .n{color:var(--acc)}
+.list li.on .t{font-weight:700}
+.tail{height:calc(100vh - var(--top) - 52px)}
+.empty{max-width:820px;margin:0 auto;padding:18px max(4vw,12px);color:var(--mute)}
+.empty ol{padding-left:1.2em;margin:8px 0}
+.empty b{color:var(--ink)}
+/* Thanh tab thư mục */
+.tabs{padding:8px 0}
+.tabs .in{display:flex;align-items:center;gap:8px;padding:0 max(4vw,12px)}
+.strip{flex:1;display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none}
+.strip::-webkit-scrollbar{display:none}
+.tab{flex:none;scroll-snap-align:start;display:flex;align-items:center;gap:6px;height:36px;max-width:180px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.tab .tx{display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:1.1}
+.tab .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;font-size:14px}
+.tab .ct{font-size:8px;line-height:9px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tab{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.tab.view{background:var(--acc);border-color:var(--acc);color:#fff}
+.tab.view .ct{color:#ffffffcc}
+.tab .x{flex:none;margin-left:auto;width:24px;height:24px;border-radius:50%;border:0;background:#0003;color:#fff;font-size:16px;line-height:1;display:none;place-items:center}
+.tab .x.ok{background:#fff;color:var(--acc);font-weight:900;font-size:14px}
+.tab .x.ok{display:grid}
+.eq{flex:none;display:none;align-items:flex-end;gap:2px;height:12px}
+.eq i{width:3px;background:currentColor;border-radius:1px;animation:eq .9s ease-in-out infinite}
+.eq i:nth-child(2){animation-delay:-.3s}.eq i:nth-child(3){animation-delay:-.6s}
+.tab.live .eq{display:none}
+.tab.live:not(.view) .eq{color:var(--acc)}
+body:not(.playing) .eq i{animation-play-state:paused;height:40%}
+@keyframes eq{0%,100%{height:30%}50%{height:100%}}
+@media(prefers-reduced-motion:reduce){.eq i{animation:none;height:70%}}
+.tab input{-webkit-user-select:text;user-select:text;width:110px;height:22px;border:0;border-radius:8px;padding:0 8px;font-size:16px;font-weight:700;background:#fff;color:#111}
+.list .st{flex:none;min-width:40px;height:40px;border:0;background:none;display:flex;align-items:center;justify-content:center;gap:1px;color:var(--mute);padding:0 2px}
+.list .st svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.list .st.on svg{stroke:none}
+.chips{position:sticky;top:var(--top);z-index:4;background:var(--bg);display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:10px max(4vw,12px) 8px;border-bottom:1px solid var(--line)}
+.chips::-webkit-scrollbar{display:none}
+.chips[hidden]{display:none}
+.chip{flex:none;display:flex;align-items:center;gap:5px;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-weight:700;font-size:14px;white-space:nowrap;-webkit-user-select:none;user-select:none}
+.chip svg{width:15px;height:15px}
+.chip i{font-style:normal;font-weight:500;font-size:12px;color:var(--mute)}
+.chip.on{border-color:var(--acc);background:#15281c}
+.chip input{width:90px;height:26px;border:0;border-radius:6px;padding:0 6px;font-size:16px;font-weight:700;background:#fff;color:#111}
+.lmenu button{justify-content:flex-start}
+.lmenu svg{width:18px;height:18px}
+.chip svg{width:18px;height:18px}
+.lmenu .ck{margin-left:auto;color:var(--acc);font-weight:900;width:16px;text-align:center}
+.list .del{flex:none;width:40px;height:40px;border:0;background:none;padding:0;display:grid;place-items:center;color:var(--mute)}
+.list .del svg{width:20px;height:20px;fill:currentColor}
+.list li.none{color:var(--mute);cursor:default;padding:18px 6px;border:0}
+.favtab{flex:none;height:36px;padding:0 10px 0 8px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:flex;align-items:center;gap:6px;box-shadow:-10px 0 12px var(--bg)}
+.favtab svg{width:18px;height:18px;fill:var(--acc);flex:none}
+.favtab .nm{font-weight:700;font-size:14px;white-space:nowrap}
+.favtab b{font-size:11px;font-weight:500;color:var(--mute);font-variant-numeric:tabular-nums}
+.favtab.view{background:var(--acc);border-color:var(--acc);color:#fff}
+.favtab.view svg{fill:#fff}.favtab.view b{color:#ffffffcc}
+.favtab .eq{display:none}
+.newtab{flex:none;width:44px;height:44px;border-radius:12px;border:1px dashed var(--acc);background:none;color:var(--acc);font-size:24px;line-height:1}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 14px);transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:12px;width:max-content;white-space:nowrap;text-align:center;background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:calc(100vw - 16px);z-index:9}
+.toast #tmsg{display:flex;flex-direction:column;align-items:center;min-width:0;max-width:100%}
+.toast #tmsg div{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35}
+.toast #tmsg.two div:first-child{font-weight:700}
+.toast.show{opacity:1;pointer-events:auto}
+.dmenu{position:absolute;z-index:8;min-width:190px;background:#1a221d;border:1px solid var(--neon);box-shadow:0 0 10px #2ee66b66,0 8px 24px #000a;border-radius:12px;padding:4px;display:flex;flex-direction:column}
+.dmenu[hidden]{display:none}
+.dmenu button{display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--ink);font-weight:700;font-size:15px;text-align:left}
+.dmenu button+button{border-top:1px solid var(--line);border-radius:0 0 8px 8px}
+.dmenu button:active{background:#22c55e33}
+.dmenu svg{width:20px;height:20px;fill:var(--acc);flex:none}
+.dmenu span{flex:1}
+.dmenu small{font-size:11px;font-weight:500;color:var(--mute)}
+.toast a{color:var(--acc);font-weight:900;padding:4px;white-space:nowrap;text-decoration:none}
+.toast button{border:0;background:none;color:var(--acc);font-weight:900;padding:4px;white-space:nowrap}
+
+/* ---------- Khung video ---------- */
+.vbox{position:relative;width:100%;aspect-ratio:16/9;max-height:42vh;margin:8px auto 0;background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--acc);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.vr{position:absolute;inset:0}
+.vbox video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+/* Bấm ⛶: khung cao lên, video xoay 90° nằm ngang trong khung; tab và danh sách bị đẩy xuống */
+
+.vbox .ph{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:8px;color:var(--mute);font-size:13px;text-align:center;padding:0 16px}
+.vbox .ph svg{width:44px;height:44px;fill:var(--acc);opacity:.8}
+.vbox.has .ph{display:none}
+.ov{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;background:linear-gradient(transparent 55%,#000c);opacity:0;transition:opacity .25s;pointer-events:none}
+.vbox.ui .ov{opacity:1}
+.vbox.ui .ov .bar,.vbox.ui .ov .big{pointer-events:auto}
+.ov .big{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;border:0;background:#000a;color:#fff;display:grid;place-items:center;box-shadow:0 0 0 1px #ffffff22}
+.ov .big svg{width:30px;height:30px;fill:currentColor}
+.ov .bar{display:flex;align-items:center;gap:6px;padding:0 8px 6px;color:#fff;font-size:11px;font-variant-numeric:tabular-nums}
+.ov .bar span{flex:none;min-width:30px;text-align:center}
+.ov .bar input[type=range]{flex:1;height:22px;accent-color:var(--acc);margin:0}
+.ov .bar button{flex:none;height:30px;min-width:30px;padding:0 4px;border:0;background:none;color:#fff;font-weight:700;font-size:12px;display:grid;place-items:center}
+.ov .bar button svg{width:20px;height:20px;fill:currentColor}
+.vbox .seekfx{position:absolute;top:50%;margin-top:-18px;padding:6px 10px;border-radius:999px;background:#000a;color:#fff;font-size:13px;font-weight:700;opacity:0;transition:opacity .3s;pointer-events:none}
+.vbox .seekfx.l{left:12%}.vbox .seekfx.r{right:12%}
+.vbox .seekfx.show{opacity:1}
+.vbox .spin{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:3px solid #ffffff33;border-top-color:var(--acc);animation:sp .8s linear infinite;display:none}
+.vbox.wait .spin{display:block}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.vbox .spin{animation:none}}
+
+/* ---------- Xoay ngang (không cần toàn màn hình Safari) ----------
+   Trái: video chiếm hết chiều cao · Phải: tiêu đề, tab và danh sách */
+@media (orientation:landscape) and (max-height:600px){
+  .top{left:0;right:var(--lw,60vw);backdrop-filter:none;-webkit-backdrop-filter:none;background:#111613;border-right:1px solid var(--line);padding-top:calc(4px + env(safe-area-inset-top))}
+  .top>.in,.tabs .in{padding-right:max(12px,env(safe-area-inset-right));padding-left:12px}
+  h1{font-size:18px}
+  .vbox{position:fixed;left:auto;right:0;top:0;bottom:0;width:var(--lw,60vw);height:auto;aspect-ratio:auto;max-height:none;margin:0;border:0;border-radius:0;z-index:6;background:var(--bg)}
+  .vbox .vr{border:1px solid var(--acc);border-radius:10px;overflow:hidden;background:#000}
+
+  .ov .bar{padding:0 8px 8px}
+  main{margin-right:var(--lw,60vw);padding-left:env(safe-area-inset-left)}
+  .list,.chips,.empty{padding-left:10px;padding-right:10px}
+  .list li{gap:4px}
+
+  /* Hàng tiêu đề nằm trên video (cột phải), đè nhẹ lên mép trên video */
+  .head{position:fixed;right:0;top:0;width:var(--lw,60vw);z-index:7;padding:calc(4px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 6px 12px;background:linear-gradient(#0e1210f2 60%,#0e121000)}
+
+/* Hàng tiêu đề: VideoX · ⏭ · 📁 · chữ chạy kéo tới mép phải */
+  h1{order:0}  .head .ctl{order:1;margin-right:6px}  #addDir{order:2}  .mq{order:3;flex:1}
+/* Hai lớp: cột danh sách hẹp (số + tên); chạm vào thì nổi lên đè video, chạm video thì thu xuống */
+  .top{z-index:9;transition:right .2s ease}
+  main{z-index:10;background:var(--bg);transition:right .2s ease,margin-right .2s ease}
+  .tabs{position:relative;z-index:8;background:#111613}
+  .list .st,  .list .k,  .list .del,  .list .ed{display:none}
+  html.peek .list .st,  html.peek .list .k,  html.peek .list .del,  html.peek .list .ed{display:grid}
+  html.peek .list .k{display:inline-block}
+  html.peek .top,  html.peek main{box-shadow:8px 0 24px #000c}
+  main{position:relative;padding-top:0;margin-top:var(--top)}   /* không che hàng tab */
+  html.peek .top{right:calc(100vw - 380px)}
+  html.peek main{margin-right:calc(100vw - 380px)}
+}
+
+/* ---------- Bấm ⛶: xoay cả giao diện thành dạng ngang (giả ngang) ----------
+   Cả app xoay 90°: nghiêng máy sang trái để xem. Trái: tab + danh sách · Phải: tiêu đề + video 16:9 sát đáy */
+html.land,html.land body{height:100%;overflow:hidden}
+html.land #app{position:fixed;top:0;left:var(--LH);width:var(--LW);height:var(--LH);transform-origin:0 0;transform:rotate(90deg);overflow:hidden;background:var(--bg)}
+html.land .top{position:absolute;left:0;right:var(--lw,60%);top:0;backdrop-filter:none;-webkit-backdrop-filter:none;background:#111613;border-right:1px solid var(--line);padding-top:4px}
+html.land .top>.in,html.land .tabs .in{padding-left:12px;padding-right:12px}
+html.land h1{font-size:18px}
+html.land .vbox{position:fixed;left:auto;right:0;top:0;bottom:0;width:var(--lw,60%);height:auto;aspect-ratio:auto;max-height:none;margin:0;border:0;border-radius:0;z-index:6;background:var(--bg)}
+html.land .vbox .vr{border:1px solid var(--acc);border-radius:10px;overflow:hidden;background:#000}
+html.land main{position:absolute;left:0;right:var(--lw,60%);top:var(--top);bottom:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 0 0 env(safe-area-inset-top)}
+html.land .chips{top:0}
+html.land .tail{height:calc(var(--LH) - var(--top) - 52px)}
+html.land .list,html.land .chips,html.land .empty{padding-left:10px;padding-right:10px}
+html.land .list li{gap:4px}
+html.land .toast{bottom:14px}
+html.land .head{position:fixed;right:0;top:0;width:var(--lw,60%);z-index:7;padding:4px max(12px,env(safe-area-inset-bottom)) 6px 12px;background:linear-gradient(#0e1210f2 60%,#0e121000)}
+
+/* Hàng tiêu đề: VideoX · ⏭ · 📁 · chữ chạy kéo tới mép phải */
+html.land h1{order:0}html.land .head .ctl{order:1;margin-right:6px}html.land #addDir{order:2}html.land .mq{order:3;flex:1}
+/* Hai lớp: cột danh sách hẹp (số + tên); chạm vào thì nổi lên đè video, chạm video thì thu xuống */
+html.land .top{z-index:9;transition:right .2s ease}
+html.land main{z-index:10;background:var(--bg);transition:right .2s ease,margin-right .2s ease}
+html.land .tabs{position:relative;z-index:8;background:#111613}
+html.land .list .st,html.land .list .k,html.land .list .del,html.land .list .ed{display:none}
+html.land.peek .list .st,html.land.peek .list .k,html.land.peek .list .del,html.land.peek .list .ed{display:grid}
+html.land.peek .list .k{display:inline-block}
+html.land.peek .top,html.land.peek main{box-shadow:8px 0 24px #000c}
+html.land.peek .top,html.land.peek main{right:calc(var(--LW) - 380px)}
+
+/* VX-07 · App Android: cửa sổ nổi (hình trong hình) — chỉ còn video phủ kín */
+html.pipm .top{position:fixed!important;inset:0!important;right:0!important;padding:0!important;border:0!important;box-shadow:none!important;background:#000!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;z-index:50!important}
+html.pipm .top>.in{padding:0!important;max-width:none!important;height:100%}
+html.pipm .head,html.pipm .tabs,html.pipm main,html.pipm .toast,html.pipm .ov,html.pipm .seekfx{display:none!important}
+html.pipm .vbox{position:fixed!important;inset:0!important;width:100%!important;height:100%!important;max-height:none!important;aspect-ratio:auto!important;margin:0!important;border:0!important;border-radius:0!important}
+html.pipm .vbox .vr{inset:0!important;left:0!important;top:0!important;width:100%!important;height:100%!important;border:0!important;border-radius:0!important}
+</style>
+</head>
+<body>
+<div id="app">
+<div class="top" id="top"><div class="in">
+  <div class="head">
+    <h1>VideoX</h1>
+    <button class="mq" id="mq" aria-label="Đến video đang phát"><span id="mqt">Chưa phát</span></button>
+    <span id="cur" hidden></span><span id="dur" hidden></span>
+    <div class="ctl">
+      <button class="add ic" id="next" aria-label="Video sau"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+    </div>
+    <button class="add ic" id="addDir" aria-label="Chọn thư mục"><svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"/></svg></button>
+    <input type="file" id="dir" webkitdirectory multiple hidden>
+  </div>
+  <div class="vbox" id="vbox"><div class="vr" id="vr">
+    <video id="au" preload="metadata" playsinline webkit-playsinline></video>
+    <div class="ph"><svg viewBox="0 0 24 24"><path d="M4 5h11a2 2 0 0 1 2 2v2.5l4-2.5v10l-4-2.5V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg>Bấm 📁 để chọn thư mục video</div>
+    <div class="spin" aria-hidden="true"></div>
+    <div class="seekfx l" id="fxl">−10s</div><div class="seekfx r" id="fxr">+10s</div>
+    <div class="ov" id="ov">
+      <button class="big" id="big" aria-label="Phát / Dừng"><svg viewBox="0 0 24 24" id="bigi"><path d="M8 5v14l11-7z"/></svg></button>
+      <div class="bar">
+        <span id="vcur">0:00</span>
+        <input type="range" id="vseek" min="0" max="1000" value="0" step="1" aria-label="Tua">
+        <span id="vdur">0:00</span>
+        <button id="spd" aria-label="Tốc độ phát">1x</button>
+        <button id="pip" aria-label="Hình trong hình"><svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7Zm2-4H3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 16H3V5h18v14Z"/></svg></button>
+        <button id="fs" aria-label="Xoay video ngang"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3Zm-2-4h2V7h3V5H5v5Zm12 7h-3v2h5v-5h-2v3ZM14 5v2h3v3h2V5h-5Z"/></svg></button>
+      </div>
+    </div>
+  </div></div>
+</div>
+<nav class="tabs" id="tabs" aria-label="Thư mục"><div class="in">
+  <div class="strip" id="strip" role="tablist"></div>
+  <button class="favtab" id="favtab" aria-label="Bài yêu thích"><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><svg viewBox="0 0 24 24"><path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.4 14l-1.6 7z"/></svg><b id="favct">0</b></button>
+</div></nav>
+</div>
+
+<main>
+  <div class="empty" id="empty">
+    Mỗi thư mục video là một tab ngay dưới khung xem:
+    <ol>
+      <li>Bấm <b>📁</b>, ứng dụng Tệp mở ra.</li>
+      <li>Chạm vào thư mục, ví dụ <b>Phim</b>, rồi bấm <b>Mở</b>.</li>
+      <li>Thư mục thành một tab mới. Chạm tab để xem, chạm video để phát. Chạm lại tab đang mở để đổi A-Z / Z-A, nhấn giữ tab để đổi tên.</li>
+    </ol>
+    Chỉ lấy video nằm ngay trong thư mục (mp4, mov, m4v), không lấy thư mục con.
+  </div>
+  <div class="chips" id="chips" hidden></div>
+  <ul class="list" id="list"></ul>
+  <div class="tail" id="tail" hidden></div>
+</main>
+
+
+<div class="toast" id="toast"><span id="tmsg"></span><button id="tact" hidden></button><a id="tlink" hidden></a></div>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+// Đang ẩn? (app Android tự báo qua window.__rxBg vì WebView luôn được giữ ở trạng thái hiện để phát nền)
+const isHid = () => document.hidden || !!window.__rxBg;
+const au = $('au'), list = $('list'), strip = $('strip');
+const PLAY = '<path d="M8 5v14l11-7z"/>', PAUSE = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+const MEDIA = /\.(mp4|m4v|mov|webm|mkv|3gp)$/i;
+
+// Dữ liệu: mỗi thư mục = 1 tab {id, name, tracks:[{name,title,ext,file}], scroll}
+let folders = [], seq = 0;
+let view = null;            // tab đang xem
+let pf = null, cur = -1;    // tab đang phát + chỉ số bài trong tab đó
+let order = [], url = null;
+const shuffle = false, repeat = 'all';   // phát lần lượt, hết tab quay lại bài đầu
+let closed = null, want = false;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = s => { if (!isFinite(s)) return '0:00'; s = Math.floor(s); const m = Math.floor(s / 60), h = Math.floor(m / 60); const ss = String(s % 60).padStart(2, '0'); return h ? h + ':' + String(m % 60).padStart(2, '0') + ':' + ss : m + ':' + ss; };
+const coll = new Intl.Collator('vi', {numeric: true, sensitivity: 'base'});
+let tt;
+function toast(m, act, fn, href, ms) {
+  // Mỗi dòng (tách bằng \n) là một hàng riêng, căn giữa, không xuống hàng
+  const tm = $('tmsg'); tm.textContent = '';
+  for (const line of String(m).split('\n')) { const d = document.createElement('div'); d.textContent = line; tm.appendChild(d); }
+  tm.classList.toggle('two', tm.children.length > 1);
+  // Toast dài theo dòng dài nhất; quá rộng màn hình thì thu nhỏ chữ (tối thiểu 11px)
+  const tb = $('toast'); tb.style.fontSize = '';
+  const over = () => [...tm.children].some(d => d.scrollWidth > d.clientWidth);
+  for (let fs = 14; fs > 11 && over(); fs--) tb.style.fontSize = (fs - 1) + 'px';
+  const l = $('tlink'); l.hidden = !href; l.textContent = act || ''; if (href) l.href = href; else l.removeAttribute('href');
+  const b = $('tact'); b.hidden = !act || !!href; b.textContent = act || ''; b.onclick = () => { $('toast').classList.remove('show'); fn && fn(); };
+  $('toast').classList.add('show'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('show'), ms || (act ? 8000 : 2600));
+}
+
+// Chế độ giả ngang (bấm ⛶): danh sách cuộn trong <main>, toạ độ màn hình đổi trục
+const isLand = () => document.documentElement.classList.contains('land');
+const mainEl = document.querySelector('main');
+const scY = () => isLand() ? mainEl.scrollTop : window.scrollY;
+const scTo = (y, smooth) => (isLand() ? mainEl : window).scrollTo({top: Math.max(0, y), behavior: smooth && !isHid() ? 'smooth' : 'auto'});
+// Vị trí 1 hàng trong vùng danh sách: top/bottom tính từ mép trên vùng nhìn thấy (dưới phần dính), view = chiều cao vùng nhìn thấy
+function rowBox(li) {
+  if (isLand()) {
+    const ch = $('chips').hidden ? 0 : $('chips').offsetHeight;
+    const top = li.offsetTop - mainEl.scrollTop - ch;
+    return {top, bottom: top + li.offsetHeight, h: li.offsetHeight, view: mainEl.clientHeight - ch, abs: li.offsetTop - ch};
+  }
+  const r = li.getBoundingClientRect(), t = topOff();
+  return {top: r.top - t, bottom: r.bottom - t, h: r.height, view: window.innerHeight - t, abs: r.top + window.scrollY - t};
+}
+// Toạ độ của 1 phần tử trong khung app (để đặt menu đúng chỗ cả khi xoay)
+function localRect(el) {
+  const r = el.getBoundingClientRect();
+  if (!isLand()) return {left: r.left, right: r.right, top: r.top + window.scrollY, bottom: r.bottom + window.scrollY, vt: r.top, vb: r.bottom, W: window.innerWidth, H: window.innerHeight};
+  const W = window.innerWidth;
+  return {left: r.top, right: r.bottom, top: W - r.right, bottom: W - r.left, vt: W - r.right, vb: W - r.left, W: window.innerHeight, H: W};
+}
+function placeMenu(m, btn) {
+  const b = localRect(btn), mh = m.offsetHeight, mw = m.offsetWidth;
+  const up = b.vb + 4 + mh > b.H;
+  m.style.top = (up ? b.top - 4 - mh : b.bottom + 4) + 'px';
+  m.style.left = Math.max(8, Math.min(b.W - mw - 8, b.right - mw)) + 'px';
+}
+// Chiều cao phần dính phía trên danh sách (thanh trên + hàng lọc nhãn nếu đang hiện)
+const topOff = () => $('top').offsetHeight + ($('chips').hidden ? 0 : $('chips').offsetHeight);
+// Đo chiều cao thanh dính trên cùng (gồm cả lề tai thỏ) để đẩy danh sách xuống đúng.
+// Đo lại mỗi khi đổi kích thước / xoay máy / thanh Safari co giãn / font tải xong,
+// tránh hàng đầu tiên bị lọt dưới thanh trên cùng.
+const measureTop = () => document.documentElement.style.setProperty('--top', $('top').offsetHeight + 'px');
+const sizeRO = new ResizeObserver(measureTop);
+try { sizeRO.observe($('top'), {box: 'border-box'}); } catch (e) { sizeRO.observe($('top')); }
+window.addEventListener('resize', measureTop);
+window.addEventListener('orientationchange', () => setTimeout(measureTop, 300));
+if (window.visualViewport) visualViewport.addEventListener('resize', measureTop);
+document.addEventListener('visibilitychange', () => { if (!isHid()) measureTop(); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureTop);
+window.addEventListener('load', measureTop);
+measureTop();
+
+/* ---------- Yêu thích ---------- */
+const STAR = '<svg viewBox="0 0 24 24"><path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.4 14l-1.6 7z"/></svg>';
+const key = t => t.name + '|' + t.file.size;
+// 4 nhãn: Vip (vàng), Mix (đỏ), Sad (xám), Long (xanh lá). Một bài gắn được nhiều nhãn.
+const LABELS = [
+  {id: 'vip',  name: 'Vip',   color: '#ffd60a'},
+  {id: 'mix',  name: 'Mix',   color: '#e8412c'},
+  {id: 'sad',  name: 'Sad',   color: '#8e8e93'},
+  {id: 'long', name: 'Long',  color: '#32d74b'}
+];
+const starC = c => `<svg viewBox="0 0 24 24"><path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.4 14l-1.6 7z" fill="${c}"/></svg>`;
+let tags = {};                       // key bài → [id nhãn]
+try { tags = JSON.parse(localStorage.getItem('vx_tags') || 'null') || {}; } catch (e) {}
+try {                                // chuyển các bài ★ cũ sang nhãn Mix
+  const old = JSON.parse(localStorage.getItem('vx_fav') || '[]');
+  if (old.length) { for (const k of old) if (!tags[k]) tags[k] = ['mix']; localStorage.removeItem('vx_fav'); }
+  if (localStorage.getItem('vx_lv') !== '2') { localStorage.removeItem('vx_lname'); localStorage.setItem('vx_lv', '2'); }  // áp tên mặc định mới
+  const nm = JSON.parse(localStorage.getItem('vx_lname') || '{}');
+  for (const l of LABELS) if (nm[l.id]) l.name = nm[l.id];
+} catch (e) {}
+// Bỏ nhãn đã xoá (Type5) khỏi dữ liệu cũ
+for (const k in tags) { tags[k] = (tags[k] || []).filter(id => LABELS.some(l => l.id === id)); if (!tags[k].length) delete tags[k]; }
+const saveTags = () => { try { localStorage.setItem('vx_tags', JSON.stringify(tags)); } catch (e) {} };
+const tagsOf = t => (tags[key(t)] || []).filter(id => LABELS.some(l => l.id === id));
+const starsHTML = t => { const ts = tagsOf(t); return ts.length ? LABELS.filter(l => ts.includes(l.id)).map(l => starC(l.color)).join('') : STAR; };
+let favFilter = LABELS[0].id;        // luôn lọc theo 1 nhãn (không có mục Tất cả)
+try { const sv = localStorage.getItem('vx_lab'); if (LABELS.some(l => l.id === sv)) favFilter = sv; } catch (e) {}
+const FAV = {id: 0, name: 'Yêu thích', tracks: [], scroll: 0};
+let favAll = [];
+function refreshFav() {
+  const keep = pf === FAV ? FAV.tracks[cur] : null, seen = new Set();
+  favAll = [];
+  for (const f of folders) for (const t of f.tracks) { const k = key(t); if (tagsOf(t).length && !seen.has(k)) { seen.add(k); favAll.push(t); } }
+  favAll.sort((a, b) => coll.compare(a.name, b.name));
+  FAV.tracks = favFilter ? favAll.filter(t => tagsOf(t).includes(favFilter)) : favAll.slice();
+  FAV.name = favFilter ? LABELS.find(l => l.id === favFilter).name : 'Yêu thích';
+  if (pf === FAV) { cur = keep ? FAV.tracks.indexOf(keep) : -1; buildOrder(); }
+}
+function renderChips() {
+  const c = $('chips');
+  c.hidden = view !== FAV;
+  if (c.hidden) return;
+  const cnt = id => favAll.filter(t => tagsOf(t).includes(id)).length;
+  c.innerHTML = LABELS.map(l => `<button class="chip${favFilter === l.id ? ' on' : ''}" data-l="${l.id}">${starC(l.color)}<span>${esc(l.name)}</span> <i>${cnt(l.id)}</i></button>`).join('');
+}
+// Chạm nhãn: lọc. Nhấn giữ nhãn: đổi tên.
+let pressT = null, pressed = false;
+$('chips').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-l]'); pressed = false;
+  if (!b) return;
+  pressT = setTimeout(() => { pressed = true; renameLabel(b.dataset.l, b); }, 600);
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('chips').addEventListener(ev, () => clearTimeout(pressT)));
+$('chips').addEventListener('click', e => {
+  const b = e.target.closest('[data-l]');
+  if (!b || pressed || e.target.tagName === 'INPUT') return;
+  favFilter = b.dataset.l;
+  try { localStorage.setItem('vx_lab', favFilter); } catch (e) {}
+  FAV.scroll = 0; refreshFav(); renderTabs(); renderChips(); renderList(); scTo(0);
+});
+function renameLabel(id, btn) {
+  const l = LABELS.find(x => x.id === id), sp = btn.querySelector('span');
+  const inp = document.createElement('input'); inp.value = l.name; inp.maxLength = 16;
+  sp.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const save = ok => {
+    if (done) return; done = true;
+    const v = inp.value.trim();
+    if (ok && v) {
+      l.name = v;
+      try { localStorage.setItem('vx_lname', JSON.stringify(Object.fromEntries(LABELS.map(x => [x.id, x.name])))); } catch (e) {}
+    }
+    refreshFav(); renderChips(); renderTabs();
+  };
+  inp.onkeydown = e => { if (e.key === 'Enter') save(true); if (e.key === 'Escape') save(false); };
+  inp.onblur = () => save(true);
+}
+// Menu chọn nhãn khi chạm ☆ ở một bài (chọn được nhiều nhãn)
+let lmT = null, lmBtn = null;
+const lmenu = document.createElement('div');
+lmenu.className = 'dmenu lmenu'; lmenu.hidden = true; lmenu.setAttribute('role', 'menu');
+$('app').appendChild(lmenu);
+function drawLmenu() {
+  const ts = tagsOf(lmT);
+  lmenu.innerHTML = LABELS.map(l => `<button role="menuitemcheckbox" aria-checked="${ts.includes(l.id)}" data-t="${l.id}">${starC(l.color)}<span>${esc(l.name)}</span><b class="ck">${ts.includes(l.id) ? '✓' : ''}</b></button>`).join('');
+}
+function closeLmenu() { lmenu.hidden = true; lmT = null; lmBtn = null; }
+function openLmenu(t, btn) {
+  if (!lmenu.hidden && lmT === t) return closeLmenu();
+  lmT = t; lmBtn = btn; drawLmenu(); lmenu.hidden = false;
+  placeMenu(lmenu, btn);
+}
+lmenu.onclick = e => {
+  const it = e.target.closest('[data-t]');
+  if (!it || !lmT) return;
+  const k = key(lmT), id = it.dataset.t, ts = tagsOf(lmT);
+  const nt = ts.includes(id) ? ts.filter(x => x !== id) : [...ts, id];
+  if (nt.length) tags[k] = nt; else delete tags[k];
+  saveTags(); drawLmenu();
+  if (lmBtn) { lmBtn.classList.toggle('on', nt.length > 0); lmBtn.innerHTML = starsHTML(lmT); }
+  refreshFav(); renderTabs(); renderChips();
+};
+document.addEventListener('click', e => {
+  if (!lmenu.hidden && !lmenu.contains(e.target) && !e.target.closest('[data-s]')) {
+    e.stopPropagation(); e.preventDefault(); closeLmenu();
+    if (view === FAV) renderList();       // cập nhật danh sách sau khi đổi nhãn
+  }
+}, true);
+['touchmove', 'wheel'].forEach(ev => window.addEventListener(ev, e => { if (!lmenu.hidden && !lmenu.contains(e.target)) { closeLmenu(); if (view === FAV) renderList(); } }, {passive: true}));
+$('favtab').onclick = () => { if (view !== FAV) openTab(FAV); else if (pf === FAV) toCurrent(true, true); };
+
+/* ---------- Thùng rác: menu 2 mục → phím tắt iOS ---------- */
+// Trên: Xoá luôn → XoaNhac · Dưới: Xoá sau → ToDelete
+const ACTIONS = [
+  {label: 'Xoá luôn', sc: 'XoaNhac', note: 'Đã Xoá', icon: 'M9 3h6l1 2h4v2H4V5h4l1-2Zm-3 6h12l-1 12H7L6 9Zm4 2v8h1.5v-8H10Zm2.5 0v8H14v-8h-1.5Z'},
+  {label: 'Xoá sau (ToDelete)', sc: 'ToDelete', note: 'Đã Vào ToDelete', icon: 'M4 5h16v3H4V5Zm1 4h14l-1 11H6L5 9Zm4.6 2.6L8.5 12.7l2.3 2.3-2.3 2.3 1.1 1.1 2.3-2.3 2.3 2.3 1.1-1.1-2.3-2.3 2.3-2.3-1.1-1.1-2.3 2.3-2.3-2.3Z'}
+];
+const TRASH = '<svg viewBox="0 0 24 24"><path d="' + ACTIONS[0].icon + '"/></svg>';
+let menuT = null;
+const menu = document.createElement('div');
+menu.className = 'dmenu'; menu.hidden = true; menu.setAttribute('role', 'menu');
+menu.innerHTML = ACTIONS.map((a, i) => `<button role="menuitem" data-a="${i}"><svg viewBox="0 0 24 24"><path d="${a.icon}"/></svg><span>${a.label}</span></button>`).join('');
+$('app').appendChild(menu);
+function closeMenu() { menu.hidden = true; menuT = null; }
+list.addEventListener('click', e => {
+  const b = e.target.closest('[data-d]');
+  if (!b) return;
+  e.stopPropagation();                                   // không phát bài khi bấm thùng rác
+  const t = view.tracks[+b.dataset.d];
+  if (!menu.hidden && menuT === t) return closeMenu();
+  menuT = t; menu.hidden = false;
+  // Đặt menu ngay dưới nút; sát đáy thì bật lên trên
+  placeMenu(menu, b);
+}, true);
+// Chạm ra ngoài: chỉ đóng menu, không phát bài hay bấm nút phía dưới
+document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('[data-d]')) { e.stopPropagation(); e.preventDefault(); closeMenu(); } }, true);
+// Chỉ đóng menu khi người dùng tự vuốt (không đóng khi danh sách tự cuộn)
+['touchmove', 'wheel'].forEach(ev => window.addEventListener(ev, e => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); }, {passive: true}));
+menu.onclick = e => {
+  const it = e.target.closest('[data-a]');
+  if (!it || !menuT) return;
+  const t = menuT, a = ACTIONS[+it.dataset.a];
+  closeMenu();
+  sendDelete(t, a.sc, a.note);
+};
+const pathOf = t => { const f = folders.find(x => x.tracks.includes(t)); const dir = t.dir || (f && f.real) || ''; return dir ? dir + '/' + t.name : t.name; };  // dạng Remix/Nhac-5.mp3
+const scHref = (sc, msg) => 'shortcuts://run-shortcut?name=' + encodeURIComponent(sc) + '&input=text&text=' + encodeURIComponent(msg);
+// Chạm ô MP3/MP4: chép đường dẫn và mở phím tắt MoTep (mở đúng tệp trong ứng dụng Tệp)
+const OPEN_SC = 'MoTep';
+function sendOpen(t) {
+  if (window.RxAndroid) { if (!(t.u && RxAndroid.openUri(t.u))) toast('Không mở được tệp\n' + t.name); return; }   // app Android: mở bằng app khác
+  const msg = pathOf(t), own = window.top === window.self;
+  const go = () => { if (own) { try { window.location.href = scHref(OPEN_SC, msg); } catch (e) {} } };
+  try { navigator.clipboard.writeText(msg).then(go, () => { copyOld(msg); go(); }); } catch (err) { copyOld(msg); go(); }
+}
+list.addEventListener('click', e => {
+  const k = e.target.closest('[data-o]');
+  if (!k) return;
+  e.stopPropagation();                                   // không phát bài khi chạm ô MP3/MP4
+  sendOpen(view.tracks[+k.dataset.o]);
+}, true);
+function sendDelete(t, sc, note) {
+  if (window.RxAndroid) { if (sc === 'ToDelete') apTrash(t, note); else apDelete(t, note); return; }   // app Android: làm thẳng, không qua Phím tắt
+  const msg = pathOf(t);
+  // Luôn chép vào bộ nhớ tạm (phím tắt đọc bằng "Lấy bảng tạm").
+  // Trên host riêng (không nằm trong khung claude.ai): mở luôn phím tắt.
+  const href = scHref(sc, msg);
+  const own = window.top === window.self;
+  const go = () => { if (own) { try { window.location.href = href; } catch (e) {} } };
+  const done = () => { toast(note + '\n' + t.name, null, null, null, 4000); hideTrack(t); go(); };
+  const fail = () => { if (own) done(); };
+  try {
+    navigator.clipboard.writeText(msg).then(done, () => copyOld(msg) ? done() : fail());
+  } catch (err) { copyOld(msg) ? done() : fail(); }
+}
+// Cách chép dự phòng cho trình duyệt cũ
+function copyOld(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+  document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  ta.remove(); return ok;
+}
+// Ẩn bài khỏi danh sách (chỉ trong lần mở này; chọn lại thư mục sẽ đọc lại từ ứng dụng Tệp)
+function hideTrack(t) {
+  for (const f of folders) {
+    const i = f.tracks.indexOf(t);
+    if (i < 0) continue;
+    f.tracks.splice(i, 1);
+    if (f === pf) {
+      if (i < cur) cur--;
+      else if (i === cur) {                    // đang phát đúng bài này: chuyển sang bài kế
+        if (f.tracks.length) { buildOrder(); play(f, Math.min(i, f.tracks.length - 1)); }
+        else { want = false; au.pause(); au.removeAttribute('src'); au.load(); pf = null; cur = -1; resetBar(); }
+      }
+      buildOrder();
+    }
+  }
+  if (pf === FAV) { const i = FAV.tracks.indexOf(t); if (i >= 0 && i === cur) { cur = -1; } }
+  refreshFav(); renderTabs(); renderList();
+}
+
+/* ---------- Gợi nhớ lời: ghi chú cho từng bài, lưu theo tên tệp ---------- */
+const PEN = '<svg viewBox="0 0 24 24"><path d="M3 17.3V21h3.7L17.8 9.9l-3.7-3.7L3 17.3Zm17.7-10.2a1 1 0 0 0 0-1.4l-2.4-2.4a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7 1.9-1.7Z"/></svg>';
+const CHECK = '<svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>';
+let notes = {};
+try { notes = JSON.parse(localStorage.getItem('vx_note') || '{}') || {}; } catch (e) {}
+const saveNotes = () => { try { localStorage.setItem('vx_note', JSON.stringify(notes)); } catch (e) {} };
+list.addEventListener('click', e => {
+  if (e.target.tagName === 'INPUT') { e.stopPropagation(); return; }   // đang gõ: không phát bài
+  const b = e.target.closest('[data-e]');
+  if (!b) return;
+  e.stopPropagation();
+  const li = b.closest('li'), t = view.tracks[+b.dataset.e], k = key(t), tw = li.querySelector('.tw');
+  if (tw._save) return tw._save(true);                 // đang sửa: chạm ✓ để lưu
+  const nt = tw.querySelector('.nt'), inp = document.createElement('input');
+  if (nt.classList.contains('run')) { nt.classList.remove('run'); nt.textContent = nt.dataset.txt || ''; }
+  inp.value = notes[k] || ''; inp.placeholder = 'Gợi nhớ lời…'; inp.maxLength = 200; inp.setAttribute('aria-label', 'Gợi nhớ lời');
+  nt.hidden = true; tw.appendChild(inp); inp.focus();
+  // Đang sửa: bút chì thành ✓ (OK)
+  b.innerHTML = CHECK; b.classList.add('ok'); b.setAttribute('aria-label', 'Lưu lời');
+  b.onpointerdown = ev => ev.preventDefault();         // giữ con trỏ trong ô nhập khi chạm ✓
+  let done = false;
+  const save = ok => {
+    if (done) return; done = true;
+    if (ok) { const v = inp.value.trim(); if (v) notes[k] = v; else delete notes[k]; saveNotes(); }
+    nt.textContent = notes[k] || ''; nt.hidden = false; inp.remove(); tw._save = null;
+    b.innerHTML = PEN; b.classList.remove('ok'); b.setAttribute('aria-label', 'Ghi gợi nhớ lời'); b.onpointerdown = null;
+    b.classList.toggle('on', !!notes[k]);
+    noteRun();
+  };
+  tw._save = save;
+  inp.onkeydown = ev => { if (ev.key === 'Enter') save(true); if (ev.key === 'Escape') save(false); };
+  inp.onblur = () => save(true);
+}, true);
+
+/* ---------- Tab ---------- */
+let aliases = {};
+try { aliases = JSON.parse(localStorage.getItem('vx_alias') || '{}') || {}; } catch (e) {}
+let renameSave = null;
+function rename(f) {
+  const el = strip.querySelector(`.tab[data-id="${f.id}"] .nm`);
+  if (!el) return;
+  const inp = document.createElement('input');
+  inp.value = f.name; inp.maxLength = 40; inp.setAttribute('aria-label', 'Tên tab');
+  el.replaceWith(inp); inp.focus(); inp.select();
+  // Đang đổi tên: nút ⊗ thành ✓ (xác nhận)
+  const tabEl = strip.querySelector(`.tab[data-id="${f.id}"]`);
+  if (tabEl) {
+    const xb = document.createElement('button');
+    xb.className = 'x ok'; xb.dataset.x = f.id; xb.dataset.ok = '1'; xb.textContent = '✓'; xb.setAttribute('aria-label', 'Lưu tên');
+    xb.onpointerdown = e => e.preventDefault();          // giữ con trỏ trong ô nhập
+    tabEl.appendChild(xb);
+  }
+  let done = false;
+  const save = ok => {
+    if (done) return; done = true;
+    const v = inp.value.trim();
+    if (ok && v && v !== f.name) {
+      f.name = v; aliases[f.key] = v;
+      try { localStorage.setItem('vx_alias', JSON.stringify(aliases)); } catch (e) {}
+      if (f === pf && 'mediaSession' in navigator && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artist = v;
+      toast('Đã đổi tên tab thành “' + v + '”');
+    }
+    renameSave = null;
+    renderTabs(); renderList();
+  };
+  renameSave = save;
+  inp.onkeydown = e => { if (e.key === 'Enter') save(true); if (e.key === 'Escape') save(false); };
+  inp.onblur = () => save(true);
+  inp.onclick = e => e.stopPropagation();
+}
+function renderTabs() {
+  strip.innerHTML = folders.map(f => `<div class="tab${f === view ? ' view' : ''}${f === pf ? ' live' : ''}" role="tab" aria-selected="${f === view}" data-id="${f.id}">
+    <span class="tx"><span class="nm">${esc(f.name)}</span><span class="ct">${f.desc ? 'Z-A' : 'A-Z'} | (${f.tracks.length})</span></span></div>`).join('');
+  const fb = $('favtab');
+  fb.classList.toggle('view', view === FAV); fb.classList.toggle('live', pf === FAV);
+  $('favct').textContent = favAll.length;
+  const v = strip.querySelector('.tab.view');
+  if (v) v.scrollIntoView({inline: 'nearest', block: 'nearest'});
+}
+
+function openTab(f, keepScroll) {
+  if (view) view.scroll = scY();
+  view = f;
+  renderTabs(); renderList();
+  scTo(f ? f.scroll || 0 : 0);
+  if (f === pf && cur >= 0 && !keepScroll) toCurrent(false);
+}
+
+function closeTab(id) {
+  const i = folders.findIndex(f => f.id === id);
+  if (i < 0) return;
+  const f = folders[i];
+  folders.splice(i, 1);
+  const wasPlaying = f === pf;
+  closed = {f, i, wasPlaying, cur, time: au.currentTime};
+  if (wasPlaying) { want = false; au.pause(); au.removeAttribute('src'); au.load(); pf = null; cur = -1; resetBar(); }
+  refreshFav();
+  if (view === f) view = folders[Math.min(i, folders.length - 1)] || null;
+  renderTabs(); renderList(); scTo(view ? view.scroll || 0 : 0);
+  toast('Đã đóng tab ' + f.name, 'Hoàn tác', () => {
+    if (!closed) return;
+    folders.splice(Math.min(closed.i, folders.length), 0, closed.f);
+    view = closed.f;
+    if (closed.wasPlaying) { pf = closed.f; buildOrder(); play(pf, closed.cur, closed.time); }
+    closed = null; refreshFav(); renderTabs(); renderList();
+  });
+}
+
+// Tab thư mục: chạm tab đang mở = đổi A→Z / Z→A · nhấn giữ = đổi tên · ⊗ = đóng (✓ khi đang đổi tên)
+let tabPress = null, tabLong = false;
+strip.addEventListener('pointerdown', e => {
+  const t = e.target.closest('.tab'); tabLong = false;
+  if (!t || e.target.closest('[data-x]') || e.target.tagName === 'INPUT') return;
+  tabPress = setTimeout(() => {
+    const f = folders.find(f => f.id === +t.dataset.id);
+    if (!f) return;
+    tabLong = true;
+    if (f !== view) openTab(f, true);
+    rename(f);
+  }, 600);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => strip.addEventListener(ev, () => clearTimeout(tabPress)));
+strip.addEventListener('scroll', () => clearTimeout(tabPress), {passive: true});
+strip.onclick = e => {
+  const x = e.target.closest('[data-x]');
+  if (x && x.dataset.ok) return renameSave && renameSave(true);
+  if (x) return closeTab(+x.dataset.x);
+  if (tabLong) { tabLong = false; return; }            // vừa nhấn giữ để đổi tên
+  if (e.target.tagName === 'INPUT') return;
+  const t = e.target.closest('.tab');
+  if (!t) return;
+  const f = folders.find(f => f.id === +t.dataset.id);
+  if (!f) return;
+  if (f !== view) return openTab(f);
+  f.desc = !f.desc;                                    // lần 1: Z→A, lần 2: A→Z
+  try { const o = JSON.parse(localStorage.getItem('vx_sort') || '{}'); if (f.desc) o[f.key] = 1; else delete o[f.key]; localStorage.setItem('vx_sort', JSON.stringify(o)); } catch (err) {}
+  sortFolder(f);
+  renderTabs(); renderList(); scTo(0);
+};
+function sortFolder(f) {
+  const keep = f === pf ? f.tracks[cur] : null;
+  f.tracks.sort((a, b) => coll.compare(a.name, b.name) * (f.desc ? -1 : 1));
+  if (keep) { cur = f.tracks.indexOf(keep); buildOrder(); }
+}
+
+/* ---------- Danh sách ---------- */
+function renderList() {
+  const has = !!view;
+  $('empty').style.display = has ? 'none' : '';
+  $('tail').hidden = !has;
+  if (!has) { list.innerHTML = ''; $('chips').hidden = true; return; }
+  renderChips();
+  if (view === FAV && !FAV.tracks.length) { list.innerHTML = `<li class="none">Chưa có bài nào trong nhãn này. Chạm ☆ cạnh tên bài để gắn nhãn.</li>`; return; }
+  const on = view === pf ? cur : -1;
+  list.innerHTML = view.tracks.map((t, i) => `<li data-i="${i}" class="${i === on ? 'on' : ''}"><span class="ns" aria-hidden="true"><b>${i + 1}</b><span class="pi2"><i></i><i></i><i></i></span></span><span class="tm"></span><span class="pi" aria-hidden="true"><i></i><i></i><i></i></span><span class="tw"><span class="n">${i + 1}</span><span class="t">${esc(t.title)}</span><span class="nt">${esc(notes[key(t)] || '')}</span></span><button class="st${tagsOf(t).length ? ' on' : ''}" data-s="${i}" aria-label="Gắn nhãn yêu thích">${starsHTML(t)}</button><button class="k" data-o="${i}" aria-label="Mở tệp trong ứng dụng Tệp">${esc(t.ext)}</button><button class="del" data-d="${i}" aria-label="Xoá bài">${TRASH}</button><button class="ed${notes[key(t)] ? ' on' : ''}" data-e="${i}" aria-label="Ghi gợi nhớ lời">${PEN}</button></li>`).join('');
+  requestAnimationFrame(() => { noteRun(); drawTime(); });
+}
+
+// force = luôn cuộn. Không force: chỉ cuộn khi bài đang phát bị khuất,
+// hoặc nằm trong 2 hàng cuối của vùng nhìn thấy → đưa bài lên hàng trên cùng
+function toCurrent(smooth, force) {
+  const li = list.querySelector(`li[data-i="${cur}"]`);
+  if (!li) return;
+  const b = rowBox(li);
+  if (!force && b.top >= -1 && b.bottom <= b.view - 2 * b.h + 1) return;
+  scTo(b.abs, smooth);
+}
+
+function mark() {
+  list.querySelectorAll('li.on').forEach(li => li.classList.remove('on'));
+  if (view !== pf) return;
+  const li = list.querySelector(`li[data-i="${cur}"]`);
+  if (li) { li.classList.add('on'); toCurrent(true); }
+  noteRun(); drawTime();
+}
+// Lời quá dài: chỉ cho chạy chữ ở bài đang phát (dừng khi tạm dừng nhạc)
+function noteRun() {
+  list.querySelectorAll('.nt.run').forEach(el => { el.classList.remove('run'); el.textContent = el.dataset.txt || ''; });
+  const nt = view === pf ? list.querySelector(`li[data-i="${cur}"] .nt`) : null;
+  if (!nt || !nt.textContent || nt.scrollWidth <= nt.clientWidth) return;
+  const txt = nt.textContent, gap = '\u00a0\u00a0\u00a0•\u00a0\u00a0\u00a0';
+  nt.dataset.txt = txt; nt.textContent = '';
+  const sp = document.createElement('span'); sp.textContent = txt + gap + txt + gap;
+  nt.appendChild(sp); nt.classList.add('run');
+  sp.style.setProperty('--d', Math.max(6, sp.scrollWidth / 2 / 35) + 's');
+}
+
+list.onclick = e => {
+  const sb = e.target.closest('[data-s]');
+  if (sb) { e.stopPropagation(); return openLmenu(view.tracks[+sb.dataset.s], sb); }
+  const li = e.target.closest('li[data-i]'); if (!li) return;
+  if (view === pf && +li.dataset.i === cur) return togglePlay();       // chạm hàng đang phát: dừng / phát tiếp
+  if (pf !== view) { pf = view; cur = -1; buildOrder(); renderTabs(); } play(pf, +li.dataset.i); };
+
+/* ---------- Chữ chạy bài đang phát ---------- */
+function setNow(title) {
+  const b = $('mq'), sp = $('mqt');
+  b.classList.toggle('live', !!title);
+  sp.classList.remove('run', 'breath'); sp.textContent = title || 'Chưa phát';
+  if (!title) return;
+  requestAnimationFrame(() => {
+    // Luôn chạy chữ, dù tên ngắn hay dài: lặp đủ để phủ khung rồi nhân đôi cho liền mạch
+    const gap = '\u00a0\u00a0\u00a0•\u00a0\u00a0\u00a0', unit = title + gap;
+    sp.textContent = unit;
+    const n = Math.max(1, Math.ceil(b.clientWidth / Math.max(1, sp.scrollWidth)));
+    sp.textContent = unit.repeat(n * 2);
+    sp.style.setProperty('--d', Math.max(6, sp.scrollWidth / 2 / 40) + 's');
+    sp.classList.add('run');
+  });
+}
+// Khung tên dài đúng bằng chữ "Remix"
+const h1RO = new ResizeObserver(() => document.documentElement.style.setProperty('--mqw', document.querySelector('h1').offsetWidth + 'px'));
+h1RO.observe(document.querySelector('h1'));
+// Bấm chữ chạy: mở tab đang phát và đưa bài vào giữa danh sách
+$('mq').onclick = () => {
+  if (!pf || cur < 0) return;
+  if (view !== pf) openTab(pf, true);
+  const li = list.querySelector(`li[data-i="${cur}"]`);
+  if (!li) return;
+  const b = rowBox(li);
+  scTo(b.abs - (b.view / 2 - b.h / 2), true);
+};
+
+/* ---------- Phát ---------- */
+function buildOrder() {
+  if (!pf) { order = []; return; }
+  order = pf.tracks.map((_, i) => i);
+  if (shuffle) {
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    if (cur >= 0) { order.splice(order.indexOf(cur), 1); order.unshift(cur); }
+  }
+}
+
+function play(f, i, at, hold) {   // hold: nạp sẵn, không phát (mở lại app)
+  if (!f || i < 0 || i >= f.tracks.length) return;
+  pf = f; cur = i;
+  const t = f.tracks[i];
+  const old = url;
+  url = srcOf(t);
+  au.src = url;
+  if (at) au.addEventListener('loadedmetadata', () => { au.currentTime = at; }, {once: true});
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 5000);
+  want = !hold; lastPos = 0;
+  if (!hold) au.play().catch(() => {});
+  document.title = t.title;
+  setNow(pathOf(t));                                 // đầy đủ: Thư mục/Tên tệp.mp3
+  strip.querySelectorAll('.tab').forEach(el => el.classList.toggle('live', +el.dataset.id === f.id));
+  mark();
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({title: t.title, artist: f.name, album: 'VideoX'});
+}
+
+function step(dir) {
+  if (!pf || !pf.tracks.length) { if (view && view.tracks.length) { pf = view; buildOrder(); renderTabs(); play(pf, order[0]); } return; }
+  if (cur < 0) return play(pf, order[0]);
+  let p = order.indexOf(cur) + dir;
+  if (p >= order.length) { if (repeat === 'off' && dir > 0) { want = false; au.pause(); return; } p = 0; }
+  if (p < 0) p = order.length - 1;
+  play(pf, order[p]);
+}
+
+function resetBar() { setNow('');  $('cur').textContent = '0:00'; $('dur').textContent = '0:00'; document.title = 'VideoX'; }
+
+/* ---------- Thêm thư mục / bài ---------- */
+function toTracks(files, topOnly) {
+  const out = [];
+  for (const f of files) {
+    if (f.name.startsWith('.') || !MEDIA.test(f.name)) continue;
+    if (topOnly && f.webkitRelativePath && f.webkitRelativePath.split('/').length > 2) continue;
+    const dot = f.name.lastIndexOf('.');
+    out.push({name: f.name, title: f.name.slice(0, dot), ext: f.name.slice(dot + 1).toUpperCase(), dir: (f.webkitRelativePath || '').split('/').slice(-2, -1)[0] || '', file: f});
+  }
+  return out;
+}
+
+function merge(f, items) {
+  const known = new Set(f.tracks.map(t => t.name + t.file.size));
+  const keep = f === pf ? f.tracks[cur] : null;
+  let n = 0;
+  for (const t of items) if (!known.has(t.name + t.file.size)) { known.add(t.name + t.file.size); f.tracks.push(t); n++; }
+  sortFolder(f);
+  if (keep) { cur = f.tracks.indexOf(keep); buildOrder(); }
+  return n;
+}
+
+function addFolder(files) {
+  const items = toTracks(files, true);
+  const real = (files[0] && files[0].webkitRelativePath.split('/')[0]) || 'Thư mục';
+  if (!items.length) return toast('Không thấy bài nào ngay trong “' + real + '”');
+  items.sort((a, b) => coll.compare(a.name, b.name));
+  // Cùng tên thật và có chung bài = cùng thư mục (nhiều app đều tên "Documents")
+  const sig = new Set(items.map(t => t.name + t.file.size));
+  const f = folders.find(x => !x.tree && x.real === real && x.tracks.some(t => sig.has(t.name + t.file.size)));
+  intoTab(f, items, real, real + '|' + items[0].name, null, false);
+}
+// Đưa video vào tab (tạo tab mới nếu chưa có). quiet: nạp lại khi mở app, không thông báo / không tự phát
+function intoTab(f, items, real, key, tree, quiet) {
+  const isNew = !f;
+  if (isNew) {
+    let sv = {}; try { sv = JSON.parse(localStorage.getItem('vx_sort') || '{}'); } catch (e) {}
+    f = {id: ++seq, real, key, tree, name: aliases[key] || real, desc: !!sv[key], tracks: [], scroll: 0};
+    folders.push(f);
+  }
+  const name = f.name;
+  const n = merge(f, items);
+  refreshFav();
+  if (quiet) return f;
+  openTab(f, true);
+  toast(isNew ? 'Tab mới “' + name + '” · ' + f.tracks.length + ' bài' : (n ? 'Thêm ' + n + ' bài vào “' + name + '”' : '“' + name + '” không có bài mới'));
+  if (!pf) { pf = f; buildOrder(); renderTabs(); play(pf, order[0]); }
+  saveSess();
+  return f;
+}
+
+/* ---------- App Android (VX-02 · VX-09): thư mục đã cấp quyền được nhớ, mở app tự nạp lại ---------- */
+const FURL = u => '/f?u=' + encodeURIComponent(u);            // app đọc thẳng tệp trong thư mục (tua được)
+const srcOf = t => t.u ? FURL(t.u) : URL.createObjectURL(t.file);
+function apTracks(fo) {
+  const out = [];
+  for (const x of fo.files || []) {
+    if (x.n.startsWith('.') || !MEDIA.test(x.n)) continue;
+    const dot = x.n.lastIndexOf('.');
+    out.push({name: x.n, title: x.n.slice(0, dot), ext: x.n.slice(dot + 1).toUpperCase(), dir: fo.n, u: x.u, file: {name: x.n, size: x.s, lastModified: x.m, _u: x.u}});
+  }
+  return out.sort((a, b) => coll.compare(a.name, b.name));
+}
+window.__rxDir = fo => {                                      // vừa chọn thư mục trong app
+  const items = apTracks(fo);
+  if (!items.length) return toast('Không thấy video nào ngay trong “' + fo.n + '”');
+  intoTab(folders.find(x => x.tree === fo.t), items, fo.n, 'A|' + fo.t, fo.t, false);
+};
+const apList = () => { try { return JSON.parse(RxAndroid.folders()) || []; } catch (e) { return []; } };
+function saveSess() {                                         // thứ tự tab, tab đang xem, video đang xem + vị trí
+  if (!window.RxAndroid) return;
+  const id = f => f === FAV ? 'fav' : f && f.tree || null, t = pf && cur >= 0 ? pf.tracks[cur] : null;
+  try { localStorage.setItem('vx_sess', JSON.stringify({tabs: folders.map(f => f.tree).filter(Boolean), view: id(view), pf: id(pf), key: t ? key(t) : null, at: t ? au.currentTime || 0 : 0})); } catch (e) {}
+}
+function apRescan() {                                         // mở lại app: dọn video đã mất, thêm video mới
+  let ch = false;
+  for (const fo of apList()) {
+    const f = folders.find(x => x.tree === fo.t);
+    if (!f) continue;
+    const items = apTracks(fo), have = new Set(items.map(t => t.name + t.file.size));
+    for (const t of f.tracks.slice()) if (!have.has(t.name + t.file.size)) { hideTrack(t); ch = true; }
+    if (merge(f, items)) ch = true;
+  }
+  if (ch) { refreshFav(); renderTabs(); renderList(); }
+}
+function apRestore() {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem('vx_sess') || '{}') || {}; } catch (e) {}
+  const ord = st.tabs || [], ix = t => { const i = ord.indexOf(t); return i < 0 ? 1e9 : i; };
+  for (const fo of apList().sort((a, b) => ix(a.t) - ix(b.t))) {
+    const items = apTracks(fo);
+    if (items.length) intoTab(null, items, fo.n, 'A|' + fo.t, fo.t, true);
+  }
+  if (!folders.length) return;
+  const by = id => id === 'fav' ? FAV : folders.find(f => f.tree === id);
+  view = by(st.view) || folders[0];
+  const p = by(st.pf), i = p && st.key ? p.tracks.findIndex(t => key(t) === st.key) : -1;
+  if (i >= 0) { pf = p; cur = i; buildOrder(); play(p, i, st.at || 0, true); }
+}
+// VX-03 · Xoá luôn: video biến mất ngay, 3 giây sau mới xoá thật (bấm Hoàn tác thì giữ lại)
+let delQ = null;
+function apDelete(t, note) {
+  if (!t) return;
+  apFlush();
+  const f = folders.find(x => x.tracks.includes(t));
+  if (!f) return;
+  const job = {t, f, i: f.tracks.indexOf(t)};
+  hideTrack(t);
+  delQ = job;
+  job.timer = setTimeout(() => apCommit(job), 3000);
+  toast(note + '\n' + t.name, 'Hoàn tác', () => apUndo(job), null, 3000);
+}
+function apCommit(job) {
+  if (delQ !== job) return;
+  delQ = null; clearTimeout(job.timer);
+  let ok = false;
+  try { ok = RxAndroid.deleteUri(job.t.u); } catch (e) {}
+  if (!ok) { apUndo(job, true); toast('Không xoá được\n' + job.t.name, null, null, null, 4000); }
+}
+function apUndo(job, force) {
+  if (delQ !== job && !force) return;
+  if (delQ === job) { delQ = null; clearTimeout(job.timer); }
+  if (!folders.includes(job.f) || job.f.tracks.includes(job.t)) return;
+  const keep = pf && cur >= 0 ? pf.tracks[cur] : null;
+  job.f.tracks.splice(Math.min(job.i, job.f.tracks.length), 0, job.t);
+  refreshFav();
+  if (keep && pf) { cur = pf.tracks.indexOf(keep); buildOrder(); }
+  renderTabs(); renderList();
+}
+const apFlush = () => { if (delQ) apCommit(delQ); };
+// VX-04 · Xoá sau: chuyển video vào thư mục con ToDelete (cùng thư mục)
+function apTrash(t, note) {
+  const f = folders.find(x => x.tracks.includes(t));
+  if (!f || !t.u) return;
+  let ok = false;
+  try { ok = RxAndroid.toTrash(t.u, f.tree); } catch (e) {}
+  if (ok) { toast(note + '\n' + t.name, null, null, null, 4000); hideTrack(t); }
+  else toast('Không chuyển được vào ToDelete\n' + t.name, null, null, null, 4000);
+}
+
+function pickDir() { if (window.RxAndroid && RxAndroid.pickDir) return RxAndroid.pickDir(); if (!('webkitdirectory' in $('dir'))) return toast('Cần iOS 18.4 trở lên để chọn thư mục'); $('dir').click(); }
+$('addDir').onclick = pickDir;
+$('dir').onchange = e => { if (e.target.files.length) addFolder(e.target.files); e.target.value = ''; };
+
+/* ---------- Điều khiển ---------- */
+// Phát / dừng: chạm vào hàng đang phát
+const togglePlay = () => { if (cur < 0) return step(1); if (au.paused) { want = true; au.play().catch(() => {}); } else { want = false; au.pause(); } };
+$('next').onclick = () => step(1);
+
+let dragging = false;
+
+let lastPos = 0;
+const drawTime = () => {
+  const el = list.querySelector('li.on .tm');
+  if (el) el.textContent = fmt(au.currentTime || 0) + ' / ' + fmt(isFinite(au.duration) ? au.duration : 0);
+};
+au.ontimeupdate = () => {
+  if (!isFinite(au.duration)) return;
+  if (!isHid()) { $('cur').textContent = fmt(au.currentTime); drawTime(); }
+  // Cập nhật vị trí cho màn hình khóa mỗi ~5 giây
+  if (Math.abs(au.currentTime - lastPos) > 5 && 'mediaSession' in navigator && navigator.mediaSession.setPositionState) {
+    lastPos = au.currentTime;
+    try { navigator.mediaSession.setPositionState({duration: au.duration, position: Math.min(au.currentTime, au.duration), playbackRate: 1}); } catch (e) {}
+  }
+};
+au.onloadedmetadata = () => {
+  $('dur').textContent = fmt(au.duration); drawTime();
+  if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && isFinite(au.duration)) {
+    try { navigator.mediaSession.setPositionState({duration: au.duration, position: au.currentTime, playbackRate: 1}); } catch (e) {}
+  }
+};
+au.onplay = () => { rxState(); document.body.classList.add('playing'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; };
+au.onpause = () => { rxState(); document.body.classList.remove('playing'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; };
+const rxState = () => { if (window.RxAndroid) try { const t = pf && cur >= 0 ? pf.tracks[cur] : null; RxAndroid.state(t ? t.title : 'VideoX', !au.paused); } catch (e) {} };
+window.__rxCmd = c => { if (c === 'toggle') togglePlay(); else if (c === 'next') step(1); else if (c === 'prev') step(-1); else if (c === 'pause' && !au.paused) { want = false; au.pause(); } };
+au.onended = () => { lastPos = 0; if (repeat === 'one') { au.currentTime = 0; au.play().catch(() => {}); } else step(1); };
+// Bỏ qua bài lỗi, nhưng dừng nếu cả tab đều lỗi (tránh lặp vô tận)
+let errs = 0;
+au.addEventListener('playing', () => { errs = 0; });
+au.onerror = () => {
+  if (cur < 0 || !pf || !au.getAttribute('src')) return;
+  if (++errs >= pf.tracks.length) { errs = 0; want = false; au.pause(); return toast('Không phát được bài nào trong tab này'); }
+  toast('Không phát được: ' + pf.tracks[cur].title + '. Chuyển bài…'); step(1);
+};
+
+au.addEventListener('playing', () => setHandlers());
+function setHandlers() {
+  if (!('mediaSession' in navigator)) return;
+  const ms = navigator.mediaSession, h = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
+  h('play', () => { want = true; au.play().catch(() => {}); });
+  h('pause', () => { want = false; au.pause(); });
+  h('nexttrack', () => step(1));
+  h('previoustrack', () => step(-1));
+  h('seekto', d => { if (d.seekTime != null) au.currentTime = d.seekTime; });
+  // iOS hiện nút tua ±10 giây nếu còn handler tua; xóa đi để hiện nút qua bài
+  h('seekbackward', null);
+  h('seekforward', null);
+}
+setHandlers();
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+
+/* ---------- Giữ nhạc chạy ngầm ổn định ----------
+   want = người dùng muốn đang phát (chỉ tắt khi bấm dừng).
+   iOS có thể tự dừng khi khóa máy: hết bài mà không báo "ended",
+   bị ngắt bởi âm báo, hoặc tệp bị treo khi đọc. Các trường hợp này tự xử lý. */
+const nearEnd = () => isFinite(au.duration) && au.duration > 0 && au.currentTime >= au.duration - 0.5;
+au.addEventListener('pause', () => {
+  if (!want || cur < 0) return;
+  if (nearEnd()) { if (repeat !== 'one') step(1); return; }       // dừng ở cuối bài → qua bài
+  if (isHid() && !document.pictureInPictureElement) return;   // iOS dừng video khi ra nền: không ép phát
+  setTimeout(() => { if (want && au.paused && au.getAttribute('src')) au.play().catch(() => {}); }, 800); // bị ngắt → phát lại
+});
+let lastT = -1, still = 0;
+setInterval(() => {
+  if (!want || cur < 0 || !au.getAttribute('src')) { still = 0; return; }
+  if (nearEnd() && (au.paused || au.currentTime === lastT)) { still = 0; if (repeat === 'one') { au.currentTime = 0; au.play().catch(() => {}); } else step(1); return; }
+  if (!au.paused && au.currentTime === lastT) {                      // kẹt: thời gian không chạy
+    if (++still >= 4) { still = 0; const t = au.currentTime; au.load(); au.addEventListener('loadedmetadata', () => { au.currentTime = t; }, {once: true}); au.play().catch(() => {}); }
+  } else still = 0;
+  lastT = au.currentTime;
+}, 1500);
+// Mở lại màn hình: nếu còn muốn phát mà đang dừng thì phát tiếp
+document.addEventListener('visibilitychange', () => { if (!isHid() && want && au.paused && cur >= 0) au.play().catch(() => {}); });
+
+document.addEventListener('visibilitychange', () => { if (!isHid() && view === pf && cur >= 0) toCurrent(false); });
+
+
+/* ---------- Khung video: điều khiển chuyên nghiệp ----------
+   Chạm 1 lần: hiện/ẩn thanh điều khiển · chạm 2 lần bên trái/phải: lùi/tới 10 giây
+   Thanh dưới: thời gian, tua, tốc độ, hình trong hình, toàn màn hình
+   Tự nhớ vị trí đang xem dở của từng video */
+const vbox = $('vbox'), vseek = $('vseek');
+const PLAYI = '<path d="M8 5v14l11-7z"/>', PAUSEI = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+let uiT = null, vdrag = false, lastTap = 0, tapT = null;
+const showUI = (stay) => {
+  vbox.classList.add('ui'); clearTimeout(uiT);
+  if (!stay && !au.paused) uiT = setTimeout(() => vbox.classList.remove('ui'), 3000);
+};
+const fx = el => { el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 600); };
+vbox.addEventListener('click', e => {
+  if (!au.getAttribute('src') || e.target.closest('.bar') || e.target.closest('.big')) return;
+  const now = Date.now(), r = vbox.getBoundingClientRect();
+  // Khi xoay 90°: nửa "trái" của video nằm ở nửa trên màn hình
+  const rotOn = isLand();
+  const x = rotOn ? e.clientY - r.top : e.clientX - r.left, span = rotOn ? r.height : r.width;
+  if (now - lastTap < 300) {                      // chạm 2 lần: tua 10 giây
+    clearTimeout(tapT); lastTap = 0;
+    if (x < span / 2) { au.currentTime = Math.max(0, au.currentTime - 10); fx($('fxl')); }
+    else { au.currentTime = Math.min(au.duration || 0, au.currentTime + 10); fx($('fxr')); }
+    return;
+  }
+  lastTap = now;
+  tapT = setTimeout(() => { if (vbox.classList.contains('ui')) { clearTimeout(uiT); vbox.classList.remove('ui'); } else showUI(); }, 300);
+});
+$('big').onclick = e => { e.stopPropagation(); togglePlay(); showUI(); };
+vseek.oninput = () => { vdrag = true; showUI(true); if (isFinite(au.duration)) $('vcur').textContent = fmt(vseek.value / 1000 * au.duration); };
+vseek.onchange = () => { if (isFinite(au.duration)) au.currentTime = vseek.value / 1000 * au.duration; vdrag = false; showUI(); };
+const SPEEDS = [1, 1.25, 1.5, 2, 0.5, 0.75];
+let spIdx = 0;
+try { spIdx = Math.max(0, SPEEDS.indexOf(+localStorage.getItem('vx_spd') || 1)); $('spd').textContent = SPEEDS[spIdx] + 'x'; } catch (e) {}
+$('spd').onclick = e => { e.stopPropagation(); spIdx = (spIdx + 1) % SPEEDS.length; au.playbackRate = SPEEDS[spIdx]; $('spd').textContent = SPEEDS[spIdx] + 'x'; try { localStorage.setItem('vx_spd', SPEEDS[spIdx]); } catch (err) {} showUI(); };
+au.addEventListener('loadedmetadata', () => { au.playbackRate = SPEEDS[spIdx]; });
+$('pip').onclick = e => {
+  e.stopPropagation();
+  if (window.RxAndroid && RxAndroid.pip) { if (au.getAttribute('src')) RxAndroid.pip(); else toast('Chưa có video đang phát'); return; }   // app Android: cửa sổ nổi
+  try {
+    if (document.pictureInPictureElement) document.exitPictureInPicture();
+    else if (au.requestPictureInPicture) au.requestPictureInPicture().catch(() => toast('Không bật được hình trong hình'));
+    else if (au.webkitSetPresentationMode) au.webkitSetPresentationMode(au.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+  } catch (err) { toast('Không bật được hình trong hình'); }
+};
+// ⛶: xoay cả giao diện thành dạng ngang (bấm lần nữa để trở lại)
+const realLand = () => matchMedia('(orientation:landscape) and (max-height:600px)').matches;
+function sizeLand() {
+  document.documentElement.style.setProperty('--LW', window.innerHeight + 'px');
+  document.documentElement.style.setProperty('--LH', window.innerWidth + 'px');
+}
+// Khung video đúng 16:9, nằm giữa vùng trái (chỉ khi ngang); dọc thì khung tự là 16:9
+function fitVr() {
+  const vr = $('vr');
+  if (!isLand() && !realLand()) { vr.style.cssText = ''; document.documentElement.style.removeProperty('--lw'); return; }
+  // Khung video rộng 650px (16:9 → cao 366px); màn nhỏ hơn thì thu lại cho vừa chiều cao, chừa tối thiểu 150px cho cột phải
+  const pad = 8, SW = isLand() ? window.innerHeight : window.innerWidth, SH = isLand() ? window.innerWidth : window.innerHeight;
+  let w = Math.min(650, Math.floor((SH - pad * 2) * 16 / 9), SW - 150 - pad * 2), h = Math.round(w * 9 / 16);
+  document.documentElement.style.setProperty('--lw', (w + pad * 2) + 'px');
+  const W = w, H = h;
+  vr.style.cssText = `inset:auto;left:${pad}px;top:${SH - h - pad}px;width:${w}px;height:${h}px`;   // sát cạnh dưới (cách 8px)
+}
+function setLand(on) {
+  const sv = scY();
+  if (on) sizeLand();
+  document.documentElement.classList.toggle('land', on);
+  setPeek(false);
+  $('fs').setAttribute('aria-label', on ? 'Trở lại giao diện dọc' : 'Xoay giao diện ngang');
+  requestAnimationFrame(() => { fitVr(); scTo(sv); if (pf === view && cur >= 0) toCurrent(false); });
+}
+let landA = false;                                            // VX-06 · app Android: xoay ngang thật + toàn màn hình
+function setLandA(on) { landA = on; try { RxAndroid.land(on); } catch (e) {} $('fs').setAttribute('aria-label', on ? 'Trở lại dọc' : 'Xoay video ngang'); }
+$('fs').onclick = e => { e.stopPropagation(); if (window.RxAndroid && RxAndroid.land) setLandA(!landA); else setLand(!isLand()); showUI(); };
+window.__vxPip = on => { document.documentElement.classList.toggle('pipm', !!on); if (!on) requestAnimationFrame(fitVr); };
+// VX-10 · nút Back: đang ngang → về dọc; đang mở panel → thu lại; còn lại → app thu nhỏ (video vẫn phát nền)
+window.__vxBack = () => {
+  if (landA) { setLandA(false); return true; }
+  if (document.documentElement.classList.contains('peek')) { setPeek(false); return true; }
+  return false;
+};
+window.addEventListener('resize', () => {
+  if (isLand() && window.innerWidth > window.innerHeight) setLand(false);   // xoay máy thật sang ngang: dùng bố cục ngang thật
+  else if (isLand()) sizeLand();
+  requestAnimationFrame(fitVr);
+});
+const vboxRO = new ResizeObserver(() => fitVr());
+// Hai lớp khi nằm ngang: chạm cột danh sách = mở rộng nổi lên; chạm video = thu xuống
+const anyLand = () => isLand() || realLand();
+const setPeek = on => document.documentElement.classList.toggle('peek', !!on);
+document.addEventListener('click', e => {
+  if (!anyLand()) { setPeek(false); return; }
+  const peek = document.documentElement.classList.contains('peek');
+  const inPanel = (e.target.closest('main') || e.target.closest('.tabs')) && !e.target.closest('.head');
+  const inVideo = e.target.closest('#vbox');
+  if (!peek && inPanel) { e.stopPropagation(); e.preventDefault(); setPeek(true); return; }   // lần chạm đầu chỉ mở panel
+  if (peek && inVideo) { e.stopPropagation(); e.preventDefault(); setPeek(false); }            // chạm video: thu panel, không đụng video
+}, true);
+window.addEventListener('resize', () => { if (!anyLand()) setPeek(false); });
+vboxRO.observe(vbox);
+au.addEventListener('timeupdate', () => {
+  if (!isFinite(au.duration) || isHid()) return;
+  $('vcur').textContent = fmt(au.currentTime); $('vdur').textContent = fmt(au.duration);
+  if (!vdrag) vseek.value = au.currentTime / au.duration * 1000;
+});
+au.addEventListener('play', () => { $('bigi').innerHTML = PAUSEI; showUI(); });
+au.addEventListener('pause', () => { $('bigi').innerHTML = PLAYI; showUI(true); });
+au.addEventListener('waiting', () => vbox.classList.add('wait'));
+['playing', 'canplay', 'pause', 'error'].forEach(ev => au.addEventListener(ev, () => vbox.classList.remove('wait')));
+// Có video thì ẩn chữ hướng dẫn trong khung
+new MutationObserver(() => vbox.classList.toggle('has', !!au.getAttribute('src'))).observe(au, {attributes: true, attributeFilter: ['src']});
+// Nhớ vị trí xem dở của từng video
+let vpos = {};
+try { vpos = JSON.parse(localStorage.getItem('vx_pos') || '{}') || {}; } catch (e) {}
+let posT = 0;
+const curTrack = () => (pf && cur >= 0) ? pf.tracks[cur] : null;
+au.addEventListener('timeupdate', () => {
+  const t = curTrack(); if (!t || !isFinite(au.duration)) return;
+  if (Date.now() - posT < 5000) return; posT = Date.now();
+  const k = key(t);
+  if (au.currentTime > 5 && au.currentTime < au.duration - 5) vpos[k] = Math.floor(au.currentTime); else delete vpos[k];
+  try { localStorage.setItem('vx_pos', JSON.stringify(vpos)); } catch (e) {}
+});
+au.addEventListener('loadedmetadata', () => {
+  const t = curTrack(); if (!t) return;
+  const p = vpos[key(t)];
+  if (p && p < au.duration - 5 && au.currentTime < 1) { au.currentTime = p; toast('Xem tiếp từ ' + fmt(p)); }
+});
+au.addEventListener('ended', () => { const t = curTrack(); if (t) { delete vpos[key(t)]; try { localStorage.setItem('vx_pos', JSON.stringify(vpos)); } catch (e) {} } });
+
+if (window.RxAndroid && RxAndroid.folders) {
+  try { apRestore(); } catch (e) {}
+  setInterval(saveSess, 3000);
+  document.addEventListener('visibilitychange', () => { if (isHid()) { apFlush(); saveSess(); } else if (!delQ) apRescan(); });
+  window.addEventListener('pagehide', () => { apFlush(); saveSess(); });
+}
+renderTabs(); renderList();
+if (view && view === pf && cur >= 0) setTimeout(() => toCurrent(false), 50);
+}
+</script>
+</body>
+</html>
