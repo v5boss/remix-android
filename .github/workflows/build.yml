@@ -196,11 +196,27 @@ jobs:
                           for (String a : p.getAcceptTypes()) if (a != null && a.startsWith("image")) img = true;
                           try {
                               if (img) {
-                                  Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                                  i.setType("image/*");
-                                  i.addCategory(Intent.CATEGORY_OPENABLE);
-                                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                                  startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMG);
+                                  // Trình chọn ảnh của Android (Ảnh / Album, tối đa 3 ảnh). Máy cũ không có → mở app Thư viện
+                                  boolean many = p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                                  try {
+                                      Intent i = new Intent("android.provider.action.PICK_IMAGES");
+                                      i.setType("image/*");
+                                      if (many) i.putExtra("android.provider.extra.PICK_IMAGES_MAX", 3);
+                                      startActivityForResult(i, REQ_IMG);
+                                  } catch (Exception e1) {
+                                      try {
+                                          Intent i = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                                          i.setType("image/*");
+                                          i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
+                                          startActivityForResult(i, REQ_IMG);
+                                      } catch (Exception e2) {
+                                          Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                                          i.setType("image/*");
+                                          i.addCategory(Intent.CATEGORY_OPENABLE);
+                                          i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
+                                          startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMG);
+                                      }
+                                  }
                               } else {
                                   startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_DIR);
                               }
