@@ -101,7 +101,9 @@ jobs:
           import android.content.Intent;
           import android.content.SharedPreferences;
           import android.database.Cursor;
+          import android.graphics.Bitmap;
           import android.graphics.Color;
+          import android.graphics.ImageDecoder;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
@@ -120,6 +122,8 @@ jobs:
           import androidx.webkit.WebViewAssetLoader;
           import android.os.ParcelFileDescriptor;
           import java.io.ByteArrayInputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
           import java.io.FileInputStream;
           import java.io.FilterInputStream;
           import java.io.IOException;
@@ -151,6 +155,7 @@ jobs:
                   inst = this;
                   prefs = getSharedPreferences("rx", MODE_PRIVATE);
                   migrate();
+                  new Thread(this::cleanPicks).start();
                   getWindow().setStatusBarColor(Color.rgb(17, 16, 19));
                   getWindow().setNavigationBarColor(Color.rgb(17, 16, 19));
                   if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
@@ -267,8 +272,45 @@ jobs:
                           }
                       }
                   } catch (Exception e) { out = null; }
+                  if (req == REQ_IMG && out != null && out.length > 0) {
+                      // Ảnh từ trình chọn: chép ra JPEG (xoay đúng chiều, tối đa 2160px, đọc được cả HEIC) rồi mới đưa cho RemiX
+                      final ValueCallback<Uri[]> cb = fileCb;
+                      fileCb = null;
+                      final Uri[] src = out;
+                      new Thread(() -> {
+                          ArrayList<Uri> l = new ArrayList<>();
+                          for (int i = 0; i < src.length; i++) {
+                              try { l.add(Uri.fromFile(toJpeg(src[i], i))); } catch (Throwable e) { }
+                          }
+                          final Uri[] res2 = l.toArray(new Uri[0]);
+                          runOnUiThread(() -> cb.onReceiveValue(res2));
+                      }).start();
+                      return;
+                  }
                   fileCb.onReceiveValue(out);
                   fileCb = null;
+              }
+
+              File toJpeg(Uri u, int n) throws Exception {
+                  Bitmap bm = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), u), (dec, info, s) -> {
+                      int w = info.getSize().getWidth(), h = info.getSize().getHeight(), m = Math.max(w, h);
+                      if (m > 2160) { float k = 2160f / m; dec.setTargetSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); }
+                      dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                  });
+                  File dir = new File(getCacheDir(), "anh");
+                  dir.mkdirs();
+                  File f = new File(dir, "anh_" + System.currentTimeMillis() + "_" + n + ".jpg");
+                  try (FileOutputStream os = new FileOutputStream(f)) { bm.compress(Bitmap.CompressFormat.JPEG, 92, os); }
+                  bm.recycle();
+                  return f;
+              }
+
+              // Dọn ảnh tạm cũ hơn 1 ngày
+              void cleanPicks() {
+                  File[] fs = new File(getCacheDir(), "anh").listFiles();
+                  if (fs == null) return;
+                  long old = System.currentTimeMillis() - 24L * 3600 * 1000;
+                  for (File f : fs) if (f.lastModified() < old) f.delete();
               }
 
               String nameOf(Uri u) {
