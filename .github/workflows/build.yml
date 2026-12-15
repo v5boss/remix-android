@@ -620,6 +620,29 @@ jobs:
                   byte[] row;
                   final MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
                   final ArrayList<Object[]> pend = new ArrayList<>();    // mẫu ra trước khi bắt đầu ghép: {hình?, dữ liệu, pts, cờ}
+                  // Khung hình được mã hoá ở luồng riêng: RemiX vẽ khung sau trong lúc máy mã hoá khung trước
+                  final java.util.concurrent.ArrayBlockingQueue<Object[]> q = new java.util.concurrent.ArrayBlockingQueue<>(3);
+                  Thread worker;
+                  volatile boolean failed, stop;
+                  void startWorker() {
+                      worker = new Thread(() -> {
+                          try {
+                              while (true) {
+                                  Object[] it = q.take();
+                                  if (it.length == 0) break;
+                                  if (stop || failed) continue;
+                                  if (!frame((byte[]) it[0], (Integer) it[1])) failed = true;
+                              }
+                          } catch (Throwable e) { failed = true; }
+                      });
+                      worker.start();
+                  }
+                  boolean finishWorker(long ms) {
+                      if (worker == null) return true;
+                      try { q.clear(); } catch (Exception e) { }
+                      try { q.put(new Object[0]); worker.join(ms); } catch (Exception e) { return false; }
+                      return !worker.isAlive();
+                  }
 
                   void release() {
                       try { if (v != null) { v.stop(); } } catch (Exception e) { }
@@ -756,6 +779,65 @@ jobs:
                   }
               }
               Enc enc;
+
+              // Chỉ mã hoá tiếng AAC (hình do WebView tự mã hoá) → trả các khung AAC cho RemiX tự ghép MP4
+              class Aac {
+                  MediaCodec a; int sr, ch; long frames;
+                  final ArrayList<byte[]> out = new ArrayList<>();
+                  final MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                  void drain(boolean untilEos) {
+                      int spins = 0;
+                      while (true) {
+                          int o = a.dequeueOutputBuffer(bi, untilEos ? 10000 : 0);
+                          if (o == MediaCodec.INFO_TRY_AGAIN_LATER) { if (!untilEos || ++spins > 500) return; continue; }
+                          if (o < 0) continue;
+                          ByteBuffer b = a.getOutputBuffer(o);
+                          boolean eos = (bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                          if ((bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bi.size > 0 && b != null) {
+                              byte[] d = new byte[bi.size];
+                              b.position(bi.offset); b.limit(bi.offset + bi.size); b.get(d);
+                              out.add(d);
+                          }
+                          a.releaseOutputBuffer(o, false);
+                          if (eos) return;
+                      }
+                  }
+                  int inIndex() {
+                      for (int k = 0; k < 400; k++) { int ii = a.dequeueInputBuffer(10000); if (ii >= 0) return ii; drain(false); }
+                      return -1;
+                  }
+                  boolean put(byte[] pcm) {
+                      int pos = 0, fsz = 2 * ch;
+                      while (pos < pcm.length) {
+                          int ii = inIndex();
+                          if (ii < 0) return false;
+                          ByteBuffer b = a.getInputBuffer(ii);
+                          b.clear();
+                          int n = Math.min(b.remaining(), pcm.length - pos);
+                          n -= n % fsz;
+                          if (n <= 0) return false;
+                          b.put(pcm, pos, n);
+                          long pts = frames * 1000000L / sr;
+                          frames += n / fsz; pos += n;
+                          a.queueInputBuffer(ii, 0, n, pts, 0);
+                          drain(false);
+                      }
+                      return true;
+                  }
+                  boolean end() {
+                      int ii = inIndex();
+                      if (ii < 0) return false;
+                      a.queueInputBuffer(ii, 0, 0, frames * 1000000L / sr, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                      drain(true);
+                      return true;
+                  }
+                  void release() {
+                      try { a.stop(); } catch (Exception e) { }
+                      try { a.release(); } catch (Exception e) { }
+                  }
+              }
+              Aac aac;
+
 
               // Thử mở bộ mã hoá H.264 với khung w×h (dọc không được thì mã hoá ngang + đánh dấu xoay 90°)
               MediaCodec openVideo(Enc e, int w, int h, int fps, int vbr) {
@@ -907,7 +989,7 @@ jobs:
                   @JavascriptInterface public boolean saveFile(String p, String name) { File f = new File(p); return inCache(f) && f.exists() && copyToMovies(f, name); }
                   // 1 = được · -1 hình · -2 tiếng · -3 tệp
                   @JavascriptInterface public synchronized int encBegin(int w, int h, int fps, int vbr, int sr, int ch) {
-                      if (enc != null) { enc.release(); if (enc.file != null) enc.file.delete(); enc = null; }
+                      if (enc != null) { enc.stop = true; enc.finishWorker(5000); enc.release(); if (enc.file != null) enc.file.delete(); enc = null; }
                       Enc e = new Enc();
                       e.W = w; e.H = h; e.fps = Math.max(1, fps); e.sr = sr; e.ch = ch;
                       e.v = openVideo(e, w, h, e.fps, vbr);
@@ -929,17 +1011,63 @@ jobs:
                       enc = e;
                       return 1;
                   }
+                  @JavascriptInterface public synchronized int aacBegin(int sr, int ch) {
+                      if (aac != null) { aac.release(); aac = null; }
+                      Aac x = new Aac(); x.sr = sr; x.ch = ch;
+                      try {
+                          MediaFormat af = MediaFormat.createAudioFormat("audio/mp4a-latm", sr, ch);
+                          af.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+                          af.setInteger(MediaFormat.KEY_BIT_RATE, 192000);
+                          af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1 << 16);
+                          x.a = MediaCodec.createEncoderByType("audio/mp4a-latm");
+                          x.a.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                          x.a.start();
+                      } catch (Exception e) { try { if (x.a != null) x.a.release(); } catch (Exception z) { } return -1; }
+                      aac = x;
+                      return 1;
+                  }
+                  @JavascriptInterface public synchronized boolean aacPut(String b64) {
+                      try { return aac != null && aac.put(Base64.decode(b64, Base64.DEFAULT)); } catch (Throwable e) { return false; }
+                  }
+                  // Xong: {s: [cỡ từng khung], d: base64 các khung nối liền} hoặc "" khi lỗi
+                  @JavascriptInterface public synchronized String aacEnd() {
+                      Aac x = aac; aac = null;
+                      if (x == null) return "";
+                      try {
+                          boolean ok = x.end();
+                          x.release();
+                          if (!ok || x.out.isEmpty()) return "";
+                          int total = 0;
+                          JSONArray s = new JSONArray();
+                          for (byte[] d : x.out) { total += d.length; s.put(d.length); }
+                          byte[] all = new byte[total];
+                          int o = 0;
+                          for (byte[] d : x.out) { System.arraycopy(d, 0, all, o, d.length); o += d.length; }
+                          return new JSONObject().put("s", s).put("d", Base64.encodeToString(all, Base64.NO_WRAP)).toString();
+                      } catch (Throwable e) { x.release(); return ""; }
+                  }
+
                   @JavascriptInterface public synchronized boolean encAudio(int id, String b64) {
                       try { return enc != null && enc.audio(Base64.decode(b64, Base64.DEFAULT)); } catch (Throwable e) { return false; }
                   }
                   @JavascriptInterface public synchronized boolean encFrame(int id, String b64, int idx) {
-                      try { return enc != null && enc.frame(Base64.decode(b64, Base64.DEFAULT), idx); } catch (Throwable e) { return false; }
+                      try {
+                          if (enc == null || enc.failed) return false;
+                          if (enc.worker == null) enc.startWorker();
+                          enc.q.put(new Object[]{Base64.decode(b64, Base64.DEFAULT), idx});    // hàng đợi đầy thì chờ (tối đa 3 khung)
+                          return true;
+                      } catch (Throwable e) { return false; }
                   }
                   // Xong: trả {p, n} (đường dẫn + dung lượng) hoặc "" khi lỗi
                   @JavascriptInterface public synchronized String encEnd(int id) {
                       Enc e = enc; enc = null;
                       if (e == null) return "";
                       try {
+                          if (e.worker != null) {                               // chờ mã hoá hết các khung còn trong hàng đợi
+                              e.q.put(new Object[0]);
+                              e.worker.join(60000);
+                              if (e.worker.isAlive() || e.failed) { e.stop = true; e.release(); e.file.delete(); return ""; }
+                          }
                           boolean ok = e.eos(e.a, e.aFrames * 1000000L / e.sr) && e.eos(e.v, e.vPts + 1000000L / e.fps) && e.started;
                           e.release();
                           if (!ok || !e.file.exists() || e.file.length() < 1000) { e.file.delete(); return ""; }
@@ -948,7 +1076,7 @@ jobs:
                   }
                   @JavascriptInterface public synchronized void encAbort(int id) {
                       Enc e = enc; enc = null;
-                      if (e != null) { e.release(); if (e.file != null) e.file.delete(); }
+                      if (e != null) { e.stop = true; e.finishWorker(5000); e.release(); if (e.file != null) e.file.delete(); }
                   }
 
                   // Trạng thái phát → thông báo + màn hình khoá
@@ -1070,7 +1198,7 @@ jobs:
           EOF_J2
           curl -fsSL "https://remix-boss.pages.dev/?v=$GITHUB_RUN_ID" -o app/src/main/assets/index.html
           curl -fsSL "https://remix-boss.pages.dev/apple-touch-icon.png?v=2" -o app/src/main/res/drawable-nodpi/ic_launcher.png
-          grep -q "window.__rxImgs" app/src/main/assets/index.html
+          grep -q "webH264" app/src/main/assets/index.html
       - name: Khoa ky (tao 1 lan, luu vao kho)
         run: |
           if [ ! -f remix.jks ]; then
