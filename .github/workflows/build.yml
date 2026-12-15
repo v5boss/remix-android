@@ -117,7 +117,16 @@ jobs:
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
           import androidx.webkit.WebViewAssetLoader;
+          import android.os.ParcelFileDescriptor;
+          import java.io.ByteArrayInputStream;
+          import java.io.FileInputStream;
+          import java.io.FilterInputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
           import java.io.OutputStream;
+          import java.util.Map;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
           import java.util.ArrayList;
           import java.util.HashMap;
 
@@ -127,7 +136,7 @@ jobs:
              - phát ngầm: dịch vụ PlayerService + thông báo + nút trên màn hình khoá */
           public class MainActivity extends Activity {
               static MainActivity inst;
-              static final int REQ_DIR = 1, REQ_IMG = 2;
+              static final int REQ_DIR = 1, REQ_IMG = 2, REQ_TREE = 3;
               WebView web;
               ValueCallback<Uri[]> fileCb;
               String lastDir = "";
@@ -140,6 +149,7 @@ jobs:
                   super.onCreate(b);
                   inst = this;
                   prefs = getSharedPreferences("rx", MODE_PRIVATE);
+                  migrate();
                   getWindow().setStatusBarColor(Color.rgb(17, 16, 19));
                   getWindow().setNavigationBarColor(Color.rgb(17, 16, 19));
                   if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
@@ -159,7 +169,9 @@ jobs:
                   web.setWebViewClient(new WebViewClient() {
                       @Override
                       public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                          return loader.shouldInterceptRequest(r.getUrl());
+                          Uri u = r.getUrl();
+                          if ("appassets.androidplatform.net".equals(u.getHost()) && "/f".equals(u.getPath())) return serveFile(r);
+                          return loader.shouldInterceptRequest(u);
                       }
                       @Override
                       public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -201,6 +213,18 @@ jobs:
               @Override
               protected void onActivityResult(int req, int res, Intent data) {
                   super.onActivityResult(req, res, data);
+                  if (req == REQ_TREE) {
+                      if (res != RESULT_OK || data == null || data.getData() == null) return;
+                      try {
+                          Uri tree = data.getData();
+                          getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                          String name = treeName(tree);
+                          addTree(tree.toString(), name);
+                          final String js = "window.__rxDir && window.__rxDir(" + folderJson(tree.toString(), name).toString() + ")";
+                          web.evaluateJavascript(js, null);
+                      } catch (Exception e) { }
+                      return;
+                  }
                   if (fileCb == null) return;
                   Uri[] out = null;
                   try {
@@ -212,10 +236,9 @@ jobs:
                           } else if (req == REQ_DIR && data.getData() != null) {
                               Uri tree = data.getData();
                               getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                              String name = nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)));
-                              if (name == null || name.isEmpty()) name = "Thư mục";
+                              String name = treeName(tree);
                               lastDir = name;
-                              prefs.edit().putString("dir:" + name, tree.toString()).apply();
+                              addTree(tree.toString(), name);
                               ArrayList<Uri> l = new ArrayList<>();
                               for (String[] ch : children(tree)) if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(ch[2])) l.add(DocumentsContract.buildDocumentUriUsingTree(tree, ch[0]));
                               out = l.toArray(new Uri[0]);
@@ -238,8 +261,10 @@ jobs:
                   ArrayList<String[]> l = new ArrayList<>();
                   Uri q = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
                   try (Cursor c = getContentResolver().query(q, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                          DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
-                      while (c != null && c.moveToNext()) l.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
+                          DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                          DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+                      while (c != null && c.moveToNext()) l.add(new String[]{c.getString(0), c.getString(1), c.getString(2),
+                              c.isNull(3) ? "0" : String.valueOf(c.getLong(3)), c.isNull(4) ? "0" : String.valueOf(c.getLong(4))});
                   } catch (Exception e) { }
                   return l;
               }
@@ -249,11 +274,110 @@ jobs:
                   int k = path.indexOf('/');
                   if (k < 0) return null;
                   String dir = path.substring(0, k), name = path.substring(k + 1);
-                  String t = prefs.getString("dir:" + dir, null);
-                  if (t == null) return null;
-                  Uri tree = Uri.parse(t);
-                  for (String[] ch : children(tree)) if (name.equals(ch[1])) return DocumentsContract.buildDocumentUriUsingTree(tree, ch[0]);
+                  JSONArray a = trees();
+                  for (int i = 0; i < a.length(); i++) {
+                      JSONObject o = a.optJSONObject(i);
+                      if (o == null || !dir.equals(o.optString("n"))) continue;
+                      Uri tree = Uri.parse(o.optString("t"));
+                      for (String[] ch : children(tree)) if (name.equals(ch[1])) return DocumentsContract.buildDocumentUriUsingTree(tree, ch[0]);
+                  }
                   return null;
+              }
+
+              // ---- Danh sách thư mục đã cấp quyền (nhớ qua các lần mở app) ----
+              JSONArray trees() { try { return new JSONArray(prefs.getString("trees", "[]")); } catch (Exception e) { return new JSONArray(); } }
+              synchronized void addTree(String t, String n) {
+                  JSONArray a = trees(), b = new JSONArray();
+                  for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); if (o != null && !t.equals(o.optString("t"))) b.put(o); }
+                  try { b.put(new JSONObject().put("t", t).put("n", n)); } catch (Exception e) { }
+                  prefs.edit().putString("trees", b.toString()).apply();
+              }
+              synchronized void removeTree(String t) {
+                  JSONArray a = trees(), b = new JSONArray();
+                  for (int i = 0; i < a.length(); i++) { JSONObject o = a.optJSONObject(i); if (o != null && !t.equals(o.optString("t"))) b.put(o); }
+                  prefs.edit().putString("trees", b.toString()).apply();
+              }
+              // Bản trước lưu "dir:Tên" → chuyển sang danh sách mới
+              void migrate() {
+                  for (Map.Entry<String, ?> e : new HashMap<>(prefs.getAll()).entrySet()) {
+                      if (!e.getKey().startsWith("dir:") || !(e.getValue() instanceof String)) continue;
+                      addTree((String) e.getValue(), e.getKey().substring(4));
+                      prefs.edit().remove(e.getKey()).apply();
+                  }
+              }
+              String treeName(Uri tree) {
+                  String n = nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)));
+                  return n == null || n.isEmpty() ? "Thư mục" : n;
+              }
+              boolean canRead(String t) {
+                  for (android.content.UriPermission p : getContentResolver().getPersistedUriPermissions())
+                      if (p.isReadPermission() && p.getUri().toString().equals(t)) return true;
+                  return false;
+              }
+              // {t, n, files:[{u, n, s, m}]}: các tệp nằm ngay trong thư mục
+              JSONObject folderJson(String t, String n) throws Exception {
+                  Uri tree = Uri.parse(t);
+                  JSONArray fs = new JSONArray();
+                  for (String[] ch : children(tree)) {
+                      if (DocumentsContract.Document.MIME_TYPE_DIR.equals(ch[2])) continue;
+                      fs.put(new JSONObject().put("u", DocumentsContract.buildDocumentUriUsingTree(tree, ch[0]).toString())
+                              .put("n", ch[1]).put("s", Long.parseLong(ch[3])).put("m", Long.parseLong(ch[4])));
+                  }
+                  return new JSONObject().put("t", t).put("n", n).put("files", fs);
+              }
+
+              // ---- Đọc tệp cho trình phát: /f?u=<content uri>, hỗ trợ tua (Range) ----
+              WebResourceResponse serveFile(WebResourceRequest r) {
+                  HashMap<String, String> h = new HashMap<>();
+                  h.put("Cache-Control", "no-store");
+                  try {
+                      String us = r.getUrl().getQueryParameter("u");
+                      Uri u = Uri.parse(us);
+                      ContentResolver cr = getContentResolver();
+                      String mime = cr.getType(u);
+                      if (mime == null) mime = "application/octet-stream";
+                      ParcelFileDescriptor pfd = cr.openFileDescriptor(u, "r");
+                      long size = pfd.getStatSize();
+                      FileInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd);
+                      String range = null;
+                      Map<String, String> rq = r.getRequestHeaders();
+                      if (rq != null) for (Map.Entry<String, String> x : rq.entrySet()) if ("range".equalsIgnoreCase(x.getKey())) range = x.getValue();
+                      int code = 200; String msg = "OK";
+                      long a = 0, e = size - 1;
+                      if (size > 0) {
+                          h.put("Accept-Ranges", "bytes");
+                          if (range != null && range.startsWith("bytes=")) {
+                              try {
+                                  String[] p = range.substring(6).split(",")[0].split("-", 2);
+                                  String p0 = p[0].trim(), p1 = p.length > 1 ? p[1].trim() : "";
+                                  if (p0.isEmpty()) { a = Math.max(0, size - Long.parseLong(p1)); }
+                                  else { a = Long.parseLong(p0); if (!p1.isEmpty()) e = Math.min(Long.parseLong(p1), size - 1); }
+                              } catch (Exception z) { a = 0; e = size - 1; }
+                              if (a <= e && a < size) {
+                                  code = 206; msg = "Partial Content";
+                                  h.put("Content-Range", "bytes " + a + "-" + e + "/" + size);
+                                  if (a > 0) in.getChannel().position(a);
+                              } else { a = 0; e = size - 1; }
+                          }
+                          h.put("Content-Length", String.valueOf(e - a + 1));
+                      }
+                      InputStream body = code == 206 ? new Limit(in, e - a + 1) : in;
+                      return new WebResourceResponse(mime, null, code, msg, h, body);
+                  } catch (Exception ex) {
+                      return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
+                  }
+              }
+              static class Limit extends FilterInputStream {
+                  long left;
+                  Limit(InputStream in, long n) { super(in); left = n; }
+                  @Override public int read() throws IOException { if (left <= 0) return -1; int b = super.read(); if (b >= 0) left--; return b; }
+                  @Override public int read(byte[] b, int off, int len) throws IOException {
+                      if (left <= 0) return -1;
+                      int n = super.read(b, off, (int) Math.min(len, left));
+                      if (n > 0) left -= n;
+                      return n;
+                  }
+                  @Override public int available() throws IOException { return (int) Math.min(super.available(), left); }
               }
 
               void cmd(final String c) {
@@ -274,14 +398,38 @@ jobs:
               class Bridge {
                   @JavascriptInterface public String lastDir() { return lastDir; }
 
+                  // Các thư mục đã thêm (còn quyền đọc) + tệp trong đó
+                  @JavascriptInterface public String folders() {
+                      JSONArray a = trees(), out = new JSONArray();
+                      for (int i = 0; i < a.length(); i++) {
+                          JSONObject o = a.optJSONObject(i);
+                          if (o == null || !canRead(o.optString("t"))) continue;
+                          try { out.put(folderJson(o.optString("t"), o.optString("n"))); } catch (Exception e) { }
+                      }
+                      return out.toString();
+                  }
+                  @JavascriptInterface public void pickDir() {
+                      runOnUiThread(() -> {
+                          try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE); } catch (Exception e) { }
+                      });
+                  }
+                  @JavascriptInterface public void forget(String t) { removeTree(t); }
+                  @JavascriptInterface public void keep(String t, String n) { addTree(t, n); }
+                  @JavascriptInterface public boolean deleteUri(String u) {
+                      try { return DocumentsContract.deleteDocument(getContentResolver(), Uri.parse(u)); }
+                      catch (Exception e) { return false; }
+                  }
+                  @JavascriptInterface public boolean openUri(String u) { return openU(Uri.parse(u)); }
+
                   @JavascriptInterface public boolean deleteFile(String path) {
                       try { Uri u = findFile(path); return u != null && DocumentsContract.deleteDocument(getContentResolver(), u); }
                       catch (Exception e) { return false; }
                   }
 
-                  @JavascriptInterface public boolean openFile(String path) {
+                  @JavascriptInterface public boolean openFile(String path) { return openU(findFile(path)); }
+
+                  boolean openU(final Uri u) {
                       try {
-                          final Uri u = findFile(path);
                           if (u == null) return false;
                           final String type = getContentResolver().getType(u);
                           runOnUiThread(() -> {
@@ -443,7 +591,7 @@ jobs:
           EOF_J2
           curl -fsSL "https://remix-boss.pages.dev/?v=$GITHUB_RUN_ID" -o app/src/main/assets/index.html
           curl -fsSL "https://remix-boss.pages.dev/apple-touch-icon.png?v=2" -o app/src/main/res/drawable-nodpi/ic_launcher.png
-          grep -q "window.RxAndroid" app/src/main/assets/index.html
+          grep -q "window.__rxDir" app/src/main/assets/index.html
       - name: Khoa ky (tao 1 lan, luu vao kho)
         run: |
           if [ ! -f remix.jks ]; then
