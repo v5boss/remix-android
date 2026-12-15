@@ -5,6 +5,9 @@ on:
       - '.github/workflows/videox.yml'
       - 'videox/**'
   workflow_dispatch:
+concurrency:
+  group: videox-apk
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
@@ -71,5 +74,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp vx/app/build/outputs/apk/release/app-release.apk VideoX.apk
-          gh release delete videox -y --cleanup-tag || true
+          for i in 1 2 3 4; do gh release delete videox -y --cleanup-tag || break; done
           gh release create videox VideoX.apk -t "VideoX Android" -n "Ban build so ${{ github.run_number }}" --latest=false

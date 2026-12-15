@@ -1221,5 +1221,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk RemiX.apk
-          gh release delete apk -y --cleanup-tag || true
+          for i in 1 2 3 4; do gh release delete apk -y --cleanup-tag || break; done   # xoá hết bản trùng (kể cả bản nháp)
           gh release create apk RemiX.apk -t "RemiX Android" -n "Ban build so ${{ github.run_number }}" --latest
