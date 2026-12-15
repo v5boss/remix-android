@@ -102,6 +102,14 @@ jobs:
           import android.content.SharedPreferences;
           import android.database.Cursor;
           import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Matrix;
+          import android.media.Image;
+          import android.media.MediaCodec;
+          import android.media.MediaCodecInfo;
+          import android.media.MediaExtractor;
+          import android.media.MediaFormat;
+          import android.media.MediaMuxer;
           import android.graphics.Color;
           import android.graphics.ImageDecoder;
           import android.net.Uri;
@@ -121,7 +129,10 @@ jobs:
           import android.view.View;
           import androidx.webkit.WebViewAssetLoader;
           import android.os.ParcelFileDescriptor;
+          import java.io.BufferedOutputStream;
           import java.io.ByteArrayInputStream;
+          import java.nio.ByteBuffer;
+          import java.nio.ByteOrder;
           import java.io.File;
           import java.io.FileOutputStream;
           import java.io.FileInputStream;
@@ -141,7 +152,7 @@ jobs:
              - phát ngầm: dịch vụ PlayerService + thông báo + nút trên màn hình khoá */
           public class MainActivity extends Activity {
               static MainActivity inst;
-              static final int REQ_DIR = 1, REQ_IMG = 2, REQ_TREE = 3;
+              static final int REQ_DIR = 1, REQ_IMG = 2, REQ_TREE = 3, REQ_PICK = 4;
               WebView web;
               ValueCallback<Uri[]> fileCb;
               String lastDir = "";
@@ -210,8 +221,8 @@ jobs:
                                       startActivityForResult(i, REQ_IMG);
                                   } catch (Exception e1) {
                                       try {
-                                          Intent i = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-                                          i.setType("image/*");
+                                          Intent i = new Intent(Intent.ACTION_PICK);
+                                          i.setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
                                           i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
                                           startActivityForResult(i, REQ_IMG);
                                       } catch (Exception e2) {
@@ -252,6 +263,7 @@ jobs:
                       } catch (Exception e) { }
                       return;
                   }
+                  if (req == REQ_PICK) { if (res == RESULT_OK && data != null) picked(data); return; }
                   if (fileCb == null) return;
                   Uri[] out = null;
                   try {
@@ -307,10 +319,12 @@ jobs:
 
               // Dọn ảnh tạm cũ hơn 1 ngày
               void cleanPicks() {
-                  File[] fs = new File(getCacheDir(), "anh").listFiles();
-                  if (fs == null) return;
                   long old = System.currentTimeMillis() - 24L * 3600 * 1000;
-                  for (File f : fs) if (f.lastModified() < old) f.delete();
+                  for (String d : new String[]{"anh", "pcm", "mp4"}) {
+                      File[] fs = new File(getCacheDir(), d).listFiles();
+                      if (fs == null) continue;
+                      for (File f : fs) if (d.equals("pcm") || f.lastModified() < old) f.delete();
+                  }
               }
 
               String nameOf(Uri u) {
@@ -398,7 +412,12 @@ jobs:
                       String us = r.getUrl().getQueryParameter("u");
                       Uri u = Uri.parse(us);
                       ContentResolver cr = getContentResolver();
-                      String mime = cr.getType(u);
+                      String mime = null;
+                      if ("file".equals(u.getScheme())) {
+                          if (!inCache(new File(u.getPath()))) throw new SecurityException("ngoài cache");
+                          String q = u.getPath().toLowerCase();
+                          mime = q.endsWith(".jpg") ? "image/jpeg" : q.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
+                      } else mime = cr.getType(u);
                       if (mime == null) mime = "application/octet-stream";
                       ParcelFileDescriptor pfd = cr.openFileDescriptor(u, "r");
                       long size = pfd.getStatSize();
@@ -464,6 +483,332 @@ jobs:
                   stopService(new Intent(this, PlayerService.class));
                   if (inst == this) inst = null;
                   super.onDestroy();
+              }
+
+              // ================= toMp4 trên Android: máy tự làm phần nặng =================
+              File cacheSub(String n) { File d = new File(getCacheDir(), n); d.mkdirs(); return d; }
+              boolean inCache(File f) {
+                  try { return f.getCanonicalPath().startsWith(getCacheDir().getCanonicalPath() + File.separator); } catch (Exception e) { return false; }
+              }
+              void js(final String s) { runOnUiThread(() -> { if (web != null) web.evaluateJavascript(s, null); }); }
+
+              // Mở trình chọn ảnh (tối đa max ảnh) → chép JPEG → window.__rxImgs([đường dẫn], số ảnh lỗi)
+              void openPicker(int max) {
+                  try {
+                      Intent i = new Intent("android.provider.action.PICK_IMAGES");
+                      i.setType("image/*");
+                      if (max >= 2) i.putExtra("android.provider.extra.PICK_IMAGES_MAX", Math.min(max, 3));
+                      startActivityForResult(i, REQ_PICK);
+                      return;
+                  } catch (Exception e1) { }
+                  try {
+                      Intent i = new Intent(Intent.ACTION_PICK);
+                      i.setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
+                      i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, max >= 2);
+                      startActivityForResult(i, REQ_PICK);
+                      return;
+                  } catch (Exception e2) { }
+                  try {
+                      Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                      i.setType("image/*");
+                      i.addCategory(Intent.CATEGORY_OPENABLE);
+                      i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, max >= 2);
+                      startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_PICK);
+                  } catch (Exception e3) { js("window.__rxImgs && window.__rxImgs([], -1)"); }
+              }
+              void picked(Intent data) {
+                  final ArrayList<Uri> src = new ArrayList<>();
+                  ClipData c = data.getClipData();
+                  if (c != null) { for (int i = 0; i < c.getItemCount(); i++) src.add(c.getItemAt(i).getUri()); }
+                  else if (data.getData() != null) src.add(data.getData());
+                  if (src.isEmpty()) return;
+                  new Thread(() -> {
+                      JSONArray ok = new JSONArray();
+                      int bad = 0;
+                      for (int i = 0; i < src.size() && i < 3; i++) {
+                          try { ok.put(toJpeg(src.get(i), i).getAbsolutePath()); } catch (Throwable e) { bad++; }
+                      }
+                      js("window.__rxImgs && window.__rxImgs(" + ok + "," + bad + ")");
+                  }).start();
+              }
+
+              // Tách tiếng của bài (MP3/MP4/M4A…) ra PCM 16-bit → {p, sr, ch}
+              JSONObject decodePcm(Uri u) throws Exception {
+                  MediaExtractor ex = new MediaExtractor();
+                  MediaCodec dec = null;
+                  BufferedOutputStream os = null;
+                  File out = new File(cacheSub("pcm"), "a_" + System.currentTimeMillis() + ".pcm");
+                  try {
+                      ex.setDataSource(this, u, null);
+                      int tr = -1; MediaFormat f = null;
+                      for (int i = 0; i < ex.getTrackCount(); i++) {
+                          MediaFormat ff = ex.getTrackFormat(i);
+                          String m = ff.getString(MediaFormat.KEY_MIME);
+                          if (m != null && m.startsWith("audio/")) { tr = i; f = ff; break; }
+                      }
+                      if (tr < 0) throw new Exception("no audio");
+                      ex.selectTrack(tr);
+                      dec = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME));
+                      dec.configure(f, null, null, 0);
+                      dec.start();
+                      os = new BufferedOutputStream(new FileOutputStream(out), 1 << 16);
+                      int sr = f.getInteger(MediaFormat.KEY_SAMPLE_RATE), ch = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT), pcmEnc = 2;
+                      MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                      boolean inEos = false;
+                      byte[] tmp = new byte[0];
+                      int idle = 0;
+                      while (true) {
+                          if (!inEos) {
+                              int ii = dec.dequeueInputBuffer(5000);
+                              if (ii >= 0) {
+                                  ByteBuffer b = dec.getInputBuffer(ii);
+                                  int n = ex.readSampleData(b, 0);
+                                  if (n < 0) { dec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inEos = true; }
+                                  else { dec.queueInputBuffer(ii, 0, n, ex.getSampleTime(), 0); ex.advance(); }
+                              }
+                          }
+                          int oi = dec.dequeueOutputBuffer(bi, 5000);
+                          if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                              MediaFormat of = dec.getOutputFormat();
+                              if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sr = of.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                              if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                              if (of.containsKey("pcm-encoding")) pcmEnc = of.getInteger("pcm-encoding");
+                          } else if (oi >= 0) {
+                              idle = 0;
+                              ByteBuffer b = dec.getOutputBuffer(oi);
+                              if (bi.size > 0 && b != null) {
+                                  b.position(bi.offset); b.limit(bi.offset + bi.size);
+                                  if (pcmEnc == 4) {                       // số thực → 16-bit
+                                      java.nio.FloatBuffer fb = b.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+                                      int n = fb.remaining();
+                                      if (tmp.length < n * 2) tmp = new byte[n * 2];
+                                      for (int i = 0; i < n; i++) {
+                                          float v = fb.get(i); int s = (int) (v * 32767f);
+                                          if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
+                                          tmp[i * 2] = (byte) s; tmp[i * 2 + 1] = (byte) (s >> 8);
+                                      }
+                                      os.write(tmp, 0, n * 2);
+                                  } else {
+                                      if (tmp.length < bi.size) tmp = new byte[bi.size];
+                                      b.get(tmp, 0, bi.size);
+                                      os.write(tmp, 0, bi.size);
+                                  }
+                              }
+                              dec.releaseOutputBuffer(oi, false);
+                              if ((bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+                          } else if (inEos && ++idle > 400) break;      // ~2 giây không ra gì nữa
+                      }
+                      os.close(); os = null;
+                      return new JSONObject().put("p", out.getAbsolutePath()).put("sr", sr).put("ch", ch);
+                  } catch (Exception e) {
+                      try { if (os != null) os.close(); } catch (Exception z) { }
+                      out.delete();
+                      throw e;
+                  } finally {
+                      try { if (dec != null) { dec.stop(); dec.release(); } } catch (Exception z) { }
+                      try { ex.release(); } catch (Exception z) { }
+                  }
+              }
+
+              // Bộ ghép video: H.264 (hình từ RemiX gửi sang) + AAC (tiếng) → MP4
+              class Enc {
+                  MediaCodec v, a; MediaMuxer mux; File file;
+                  int W, H, ew, eh, fps, sr, ch, vt = -1, at = -1;
+                  boolean rot, started;
+                  long aFrames, vPts;
+                  int[] px;
+                  byte[] row;
+                  final MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                  final ArrayList<Object[]> pend = new ArrayList<>();    // mẫu ra trước khi bắt đầu ghép: {hình?, dữ liệu, pts, cờ}
+
+                  void release() {
+                      try { if (v != null) { v.stop(); } } catch (Exception e) { }
+                      try { if (v != null) { v.release(); } } catch (Exception e) { }
+                      try { if (a != null) { a.stop(); } } catch (Exception e) { }
+                      try { if (a != null) { a.release(); } } catch (Exception e) { }
+                      try { if (mux != null && started) mux.stop(); } catch (Exception e) { }
+                      try { if (mux != null) mux.release(); } catch (Exception e) { }
+                      v = null; a = null; mux = null;
+                  }
+
+                  void drain(MediaCodec c, boolean untilEos) {
+                      boolean isV = c == v;
+                      int spins = 0;
+                      while (true) {
+                          int o = c.dequeueOutputBuffer(bi, untilEos ? 10000 : 0);
+                          if (o == MediaCodec.INFO_TRY_AGAIN_LATER) { if (!untilEos || ++spins > 500) return; continue; }
+                          if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                              int t = mux.addTrack(c.getOutputFormat());
+                              if (isV) vt = t; else at = t;
+                              if (vt >= 0 && at >= 0 && !started) {
+                                  mux.start(); started = true;
+                                  for (Object[] p : pend) {
+                                      byte[] d = (byte[]) p[1];
+                                      MediaCodec.BufferInfo b2 = new MediaCodec.BufferInfo();
+                                      b2.set(0, d.length, (Long) p[2], (Integer) p[3]);
+                                      mux.writeSampleData((Boolean) p[0] ? vt : at, ByteBuffer.wrap(d), b2);
+                                  }
+                                  pend.clear();
+                              }
+                              continue;
+                          }
+                          if (o < 0) continue;
+                          ByteBuffer b = c.getOutputBuffer(o);
+                          boolean eos = (bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                          if ((bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bi.size > 0 && b != null) {
+                              b.position(bi.offset); b.limit(bi.offset + bi.size);
+                              if (started) mux.writeSampleData(isV ? vt : at, b, bi);
+                              else { byte[] d = new byte[bi.size]; b.get(d); pend.add(new Object[]{isV, d, bi.presentationTimeUs, bi.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM}); }
+                          }
+                          c.releaseOutputBuffer(o, false);
+                          if (eos) return;
+                      }
+                  }
+
+                  int inIndex(MediaCodec c) {
+                      for (int k = 0; k < 400; k++) {
+                          int ii = c.dequeueInputBuffer(10000);
+                          if (ii >= 0) return ii;
+                          drain(c, false);
+                      }
+                      return -1;
+                  }
+
+                  boolean audio(byte[] pcm) {
+                      int pos = 0, fsz = 2 * ch;
+                      while (pos < pcm.length) {
+                          int ii = inIndex(a);
+                          if (ii < 0) return false;
+                          ByteBuffer b = a.getInputBuffer(ii);
+                          b.clear();
+                          int n = Math.min(b.remaining(), pcm.length - pos);
+                          n -= n % fsz;
+                          if (n <= 0) return false;
+                          b.put(pcm, pos, n);
+                          long pts = aFrames * 1000000L / sr;
+                          aFrames += n / fsz; pos += n;
+                          a.queueInputBuffer(ii, 0, n, pts, 0);
+                          drain(a, false);
+                      }
+                      return true;
+                  }
+
+                  boolean frame(byte[] jpg, int idx) {
+                      Bitmap bm = BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
+                      if (bm == null) return false;
+                      if (bm.getWidth() != W || bm.getHeight() != H) { Bitmap s = Bitmap.createScaledBitmap(bm, W, H, true); bm.recycle(); bm = s; }
+                      if (rot) { Matrix m = new Matrix(); m.postRotate(-90); Bitmap r = Bitmap.createBitmap(bm, 0, 0, W, H, m, true); bm.recycle(); bm = r; }
+                      if (px == null) px = new int[ew * eh];
+                      bm.getPixels(px, 0, ew, 0, 0, ew, eh);
+                      bm.recycle();
+                      int ii = inIndex(v);
+                      if (ii < 0) return false;
+                      Image img = null;
+                      try { img = v.getInputImage(ii); } catch (Exception e) { }
+                      if (img != null) {
+                          Image.Plane[] pl = img.getPlanes();
+                          ByteBuffer yB = pl[0].getBuffer(), uB = pl[1].getBuffer(), vB = pl[2].getBuffer();
+                          int yRS = pl[0].getRowStride(), yPS = pl[0].getPixelStride();
+                          int uRS = pl[1].getRowStride(), uPS = pl[1].getPixelStride(), vRS = pl[2].getRowStride(), vPS = pl[2].getPixelStride();
+                          if (row == null) row = new byte[ew];
+                          for (int j = 0; j < eh; j++) {
+                              int o = j * ew;
+                              for (int i = 0; i < ew; i++) {
+                                  int c = px[o + i], r = (c >> 16) & 255, g = (c >> 8) & 255, bb = c & 255;
+                                  row[i] = (byte) (((66 * r + 129 * g + 25 * bb + 128) >> 8) + 16);
+                              }
+                              if (yPS == 1) { yB.position(j * yRS); yB.put(row, 0, ew); }
+                              else for (int i = 0; i < ew; i++) yB.put(j * yRS + i * yPS, row[i]);
+                          }
+                          for (int j = 0; j < eh / 2; j++) {
+                              int o = 2 * j * ew;
+                              for (int i = 0; i < ew / 2; i++) {
+                                  int c = px[o + 2 * i], r = (c >> 16) & 255, g = (c >> 8) & 255, bb = c & 255;
+                                  uB.put(j * uRS + i * uPS, (byte) (((-38 * r - 74 * g + 112 * bb + 128) >> 8) + 128));
+                                  vB.put(j * vRS + i * vPS, (byte) (((112 * r - 94 * g - 18 * bb + 128) >> 8) + 128));
+                              }
+                          }
+                      } else {                                          // máy cũ: ghi kiểu NV12
+                          ByteBuffer b = v.getInputBuffer(ii);
+                          b.clear();
+                          for (int j = 0; j < eh; j++) for (int i = 0; i < ew; i++) {
+                              int c = px[j * ew + i], r = (c >> 16) & 255, g = (c >> 8) & 255, bb = c & 255;
+                              b.put((byte) (((66 * r + 129 * g + 25 * bb + 128) >> 8) + 16));
+                          }
+                          for (int j = 0; j < eh / 2; j++) for (int i = 0; i < ew / 2; i++) {
+                              int c = px[2 * j * ew + 2 * i], r = (c >> 16) & 255, g = (c >> 8) & 255, bb = c & 255;
+                              b.put((byte) (((-38 * r - 74 * g + 112 * bb + 128) >> 8) + 128));
+                              b.put((byte) (((112 * r - 94 * g - 18 * bb + 128) >> 8) + 128));
+                          }
+                      }
+                      vPts = (long) idx * 1000000L / fps;
+                      v.queueInputBuffer(ii, 0, ew * eh * 3 / 2, vPts, 0);
+                      drain(v, false);
+                      return true;
+                  }
+
+                  boolean eos(MediaCodec c, long pts) {
+                      int ii = inIndex(c);
+                      if (ii < 0) return false;
+                      c.queueInputBuffer(ii, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                      drain(c, true);
+                      return true;
+                  }
+              }
+              Enc enc;
+
+              // Thử mở bộ mã hoá H.264 với khung w×h (dọc không được thì mã hoá ngang + đánh dấu xoay 90°)
+              MediaCodec openVideo(Enc e, int w, int h, int fps, int vbr) {
+                  int[][] tries = {{w, h, 0}, {h, w, 1}};
+                  for (int[] t : tries) {
+                      MediaCodec c = null;
+                      try {
+                          c = MediaCodec.createEncoderByType("video/avc");
+                          int br = vbr;
+                          try {
+                              MediaCodecInfo.VideoCapabilities vc = c.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities();
+                              if (!vc.isSizeSupported(t[0], t[1])) { c.release(); continue; }
+                              br = vc.getBitrateRange().clamp(vbr);
+                          } catch (Exception z) { }
+                          MediaFormat vf = MediaFormat.createVideoFormat("video/avc", t[0], t[1]);
+                          vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+                          vf.setInteger(MediaFormat.KEY_BIT_RATE, br);
+                          vf.setInteger(MediaFormat.KEY_FRAME_RATE, Math.max(1, fps));
+                          vf.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, fps > 1 ? 2 : 10);
+                          c.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                          c.start();
+                          e.ew = t[0]; e.eh = t[1]; e.rot = t[2] == 1;
+                          return c;
+                      } catch (Exception z) { try { if (c != null) c.release(); } catch (Exception y) { } }
+                  }
+                  return null;
+              }
+
+              // Chép tệp tạm vào thư viện (Movies/RemiX) rồi xoá tệp tạm
+              boolean copyToMovies(File src, String name) {
+                  ContentResolver cr = getContentResolver();
+                  Uri u = null;
+                  try {
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                      v.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
+                      v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/RemiX");
+                      v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                      u = cr.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+                      if (u == null) return false;
+                      try (InputStream in = new FileInputStream(src); OutputStream os = cr.openOutputStream(u)) {
+                          byte[] b = new byte[1 << 16]; int n;
+                          while ((n = in.read(b)) > 0) os.write(b, 0, n);
+                      }
+                      ContentValues d = new ContentValues();
+                      d.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                      cr.update(u, d, null, null);
+                      src.delete();
+                      return true;
+                  } catch (Exception e) {
+                      try { if (u != null) cr.delete(u, null, null); } catch (Exception z) { }
+                      return false;
+                  }
               }
 
               class Bridge {
@@ -547,6 +892,63 @@ jobs:
                           getContentResolver().update((Uri) o[0], v, null, null);
                           return true;
                       } catch (Exception e) { return false; }
+                  }
+
+                  // ---- toMp4 ----
+                  @JavascriptInterface public void pickImages(final int max) { runOnUiThread(() -> openPicker(max)); }
+                  @JavascriptInterface public void decodeAudio(final String u, final int id) {
+                      new Thread(() -> {
+                          String r = "null";
+                          try { r = decodePcm(Uri.parse(u)).toString(); } catch (Throwable e) { }
+                          js("window.__rxDec && window.__rxDec(" + id + "," + r + ")");
+                      }).start();
+                  }
+                  @JavascriptInterface public void dropFile(String p) { File f = new File(p); if (inCache(f)) f.delete(); }
+                  @JavascriptInterface public boolean saveFile(String p, String name) { File f = new File(p); return inCache(f) && f.exists() && copyToMovies(f, name); }
+                  // 1 = được · -1 hình · -2 tiếng · -3 tệp
+                  @JavascriptInterface public synchronized int encBegin(int w, int h, int fps, int vbr, int sr, int ch) {
+                      if (enc != null) { enc.release(); if (enc.file != null) enc.file.delete(); enc = null; }
+                      Enc e = new Enc();
+                      e.W = w; e.H = h; e.fps = Math.max(1, fps); e.sr = sr; e.ch = ch;
+                      e.v = openVideo(e, w, h, e.fps, vbr);
+                      if (e.v == null) return -1;
+                      try {
+                          MediaFormat af = MediaFormat.createAudioFormat("audio/mp4a-latm", sr, ch);
+                          af.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+                          af.setInteger(MediaFormat.KEY_BIT_RATE, 192000);
+                          af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1 << 16);
+                          e.a = MediaCodec.createEncoderByType("audio/mp4a-latm");
+                          e.a.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                          e.a.start();
+                      } catch (Exception x) { e.release(); return -2; }
+                      try {
+                          e.file = new File(cacheSub("mp4"), "rx_" + System.currentTimeMillis() + ".mp4");
+                          e.mux = new MediaMuxer(e.file.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                          if (e.rot) e.mux.setOrientationHint(90);
+                      } catch (Exception x) { e.release(); return -3; }
+                      enc = e;
+                      return 1;
+                  }
+                  @JavascriptInterface public synchronized boolean encAudio(int id, String b64) {
+                      try { return enc != null && enc.audio(Base64.decode(b64, Base64.DEFAULT)); } catch (Throwable e) { return false; }
+                  }
+                  @JavascriptInterface public synchronized boolean encFrame(int id, String b64, int idx) {
+                      try { return enc != null && enc.frame(Base64.decode(b64, Base64.DEFAULT), idx); } catch (Throwable e) { return false; }
+                  }
+                  // Xong: trả {p, n} (đường dẫn + dung lượng) hoặc "" khi lỗi
+                  @JavascriptInterface public synchronized String encEnd(int id) {
+                      Enc e = enc; enc = null;
+                      if (e == null) return "";
+                      try {
+                          boolean ok = e.eos(e.a, e.aFrames * 1000000L / e.sr) && e.eos(e.v, e.vPts + 1000000L / e.fps) && e.started;
+                          e.release();
+                          if (!ok || !e.file.exists() || e.file.length() < 1000) { e.file.delete(); return ""; }
+                          return new JSONObject().put("p", e.file.getAbsolutePath()).put("n", e.file.length()).toString();
+                      } catch (Throwable x) { e.release(); if (e.file != null) e.file.delete(); return ""; }
+                  }
+                  @JavascriptInterface public synchronized void encAbort(int id) {
+                      Enc e = enc; enc = null;
+                      if (e != null) { e.release(); if (e.file != null) e.file.delete(); }
                   }
 
                   // Trạng thái phát → thông báo + màn hình khoá
@@ -668,7 +1070,7 @@ jobs:
           EOF_J2
           curl -fsSL "https://remix-boss.pages.dev/?v=$GITHUB_RUN_ID" -o app/src/main/assets/index.html
           curl -fsSL "https://remix-boss.pages.dev/apple-touch-icon.png?v=2" -o app/src/main/res/drawable-nodpi/ic_launcher.png
-          grep -q "window.__rxBg" app/src/main/assets/index.html
+          grep -q "window.__rxImgs" app/src/main/assets/index.html
       - name: Khoa ky (tao 1 lan, luu vao kho)
         run: |
           if [ ! -f remix.jks ]; then
